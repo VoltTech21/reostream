@@ -7,8 +7,9 @@ in Home Assistant's sidebar.
 
 ## Installing
 
-1. In Home Assistant, go to **Settings > Add-ons > Add-on Store**, open the menu at the
-   top right, and choose **Repositories**.
+1. In Home Assistant, go to **Settings > Apps** and choose **Install app** to open the
+   **App store** (before Home Assistant 2026.2: **Settings > Add-ons > Add-on Store**).
+   Open the menu at the top right and choose **Repositories**.
 2. Add `https://github.com/VoltTech21/reostream-homeassistant` and close the dialog.
 3. Find **reostream** in the store, install it, and start it.
 4. Turn on **Show in sidebar**, or use **Open Web UI**.

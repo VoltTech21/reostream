@@ -10,7 +10,7 @@ import (
 // Replies an Argus PT Ultra gave (2026-10-24) to the client's own requests.
 
 func TestParseDayRecordsFromACamera(t *testing.T) {
-	doc, err := os.ReadFile("testdata/sd-dayrecords.xml")
+	doc, err := os.ReadFile("testdata/sd-dayrecords.bcxml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestParseDayRecordsFromACamera(t *testing.T) {
 }
 
 func TestParseFilesFromACamera(t *testing.T) {
-	doc, err := os.ReadFile("testdata/sd-files.xml")
+	doc, err := os.ReadFile("testdata/sd-files.bcxml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestSDRequestsMatchTheClient(t *testing.T) {
 }
 
 func TestTheFindReplyCarriesOnlyTheHandle(t *testing.T) {
-	doc, err := os.ReadFile("testdata/sd-find.xml")
+	doc, err := os.ReadFile("testdata/sd-find.bcxml")
 	if err != nil {
 		t.Fatal(err)
 	}

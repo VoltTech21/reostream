@@ -123,7 +123,7 @@ func (s *Server) serveOSD(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		// "1" is what the camera writes for on, in every document this
-		// codebase has read off one (testdata/livefixtures/osd2.xml).
+		// codebase has read off one (testdata/livefixtures/osd2.bcxml).
 		// Anything else is reported as off but kept verbatim in Value, so a
 		// write sends the camera's own vocabulary back rather than this
 		// code's idea of it.

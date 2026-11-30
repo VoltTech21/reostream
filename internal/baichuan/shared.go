@@ -38,6 +38,17 @@ import (
 // proven on cameras (testdata/stream_s2c.bin); a device that does not echo
 // it never matches, and is read by channel and stream alone as before.
 //
+// The recorder can also get stuck serving a stream's old requests and not
+// its current one (#62, an RLN8-410): while a channel was dark, each retry
+// left a request there; when the channel came back the recorder served
+// those, and answered the current request with its status reply only.
+// Every frame was another request's, and stopping and asking again did
+// not change that, so the channel stayed dark for three hours until a
+// restart opened a new connection. When a preview has had no media of its
+// own for strayReset while its channel and stream arrive for other
+// requests, the connection is closed, which ends every reader on it, and
+// they start again on a new one, as a restart would.
+//
 // Shared pings the connection itself; a reader's own Ping does nothing.
 type Shared struct {
 	conn *Conn
@@ -71,6 +82,9 @@ type preview struct {
 	// echoed whether a message carrying it has arrived.
 	counter byte
 	echoed  bool
+	// fed is when the preview was asked for or last had media of its
+	// own, whichever is later.
+	fed     time.Time
 	stream  string
 	readers map[*Sub]bool
 	// info is the stream's last info packet. The recorder sends one when
@@ -93,6 +107,12 @@ const sharedQueue = 256
 // other camera on the recorder with it. A healthy reader drains a full
 // buffer in milliseconds; a var so a test can shorten it.
 var stallTimeout = 2 * time.Second
+
+// strayReset is how long a preview may go without media of its own while
+// the recorder sends its channel and stream for other requests, before the
+// connection is dropped and opened again (#62). A var so a test can
+// shorten it.
+var strayReset = 10 * time.Second
 
 // sharedPingInterval matches the cadence a stream pings its own connection
 // at (internal/stream's pingInterval).
@@ -173,6 +193,7 @@ func (s *Shared) Subscribe(channel int, stream string) (*Sub, error) {
 			return nil, fmt.Errorf("baichuan: start channel %d %s: %w", channel, stream, err)
 		}
 		p.counter = counter
+		p.fed = time.Now()
 		s.previews[key] = p
 		// The first reader sees the preview from its first message.
 		sub.synced = true
@@ -283,8 +304,21 @@ func (s *Shared) demux() {
 				log.Printf("baichuan: the recorder is sending channel %d %s for a request that is not this stream's (counter %d, ours %d); ignoring it",
 					p.channel, p.stream, counter, p.counter)
 			}
+			stuck := len(m.Payload) > 0 && !s.closed && time.Since(p.fed) >= strayReset
+			if stuck {
+				log.Printf("baichuan: nothing for channel %d %s's own request in %s while the recorder sends it for others; opening a new connection to the recorder",
+					p.channel, p.stream, strayReset)
+			}
 			s.mu.Unlock()
+			if stuck {
+				// demux then sees the connection end, and ends every
+				// reader on it.
+				_ = s.Close()
+			}
 			continue
+		}
+		if len(m.Payload) > 0 {
+			p.fed = time.Now()
 		}
 		isInfo := m.StartsPacket && (match(m.Payload, magicInfoV1) || match(m.Payload, magicInfoV2))
 		if isInfo {

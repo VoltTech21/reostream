@@ -84,7 +84,7 @@ func TestTrackScheduleIsASingleTable(t *testing.T) {
 
 // Off a real TrackMix: one 168-slot table (7 days of 24 hours) per type.
 func TestParseSchedulesOnARealRecordSchedule(t *testing.T) {
-	items := parseSchedules(readTestdata(t, "testdata/livefixtures/trackmix-rectask.xml"))
+	items := parseSchedules(readTestdata(t, "testdata/livefixtures/trackmix-rectask.bcxml"))
 	got := map[string]int{}
 	for _, it := range items {
 		got[it.Type] = len(it.Table)

@@ -123,7 +123,7 @@ func hostOf(t *testing.T, rawURL string) string {
 // that actually answered so the write can post it back.
 func TestOSDEndpointReportsBothOverlayFlags(t *testing.T) {
 	key := baichuan.AESKey(testProbeNonce, "")
-	// The RLC-810A's own shape (testdata/livefixtures/osd2.xml): the
+	// The RLC-810A's own shape (testdata/livefixtures/osd2.bcxml): the
 	// timestamp on, the camera name off.
 	osdXML := testXMLHeader + `<body><OsdChannelName><channelId>0</channelId><name>lounge</name><enable>0</enable></OsdChannelName><OsdDatetime><channelId>0</channelId><enable>1</enable></OsdDatetime></body>`
 	fixture := loginHandshake(testProbeNonce, testProbeDeviceInfo)

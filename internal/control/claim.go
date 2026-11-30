@@ -600,7 +600,9 @@ func (s *Server) serveClaim(w http.ResponseWriter, r *http.Request) {
 	log.Printf("reostream: control: this install was claimed from %s; the page now requires the password that was set, and the claim token is spent",
 		hostOfAddr(r.RemoteAddr))
 
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	// The browser that claimed it has just set the password, so it is
+	// signed in rather than asked for it again on the next page (#57).
+	s.signIn(w, r, s.authNow().CookieName)
 }
 
 // writeClaim writes the config that makes password this install's, and

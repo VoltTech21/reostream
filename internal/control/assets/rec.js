@@ -80,6 +80,27 @@
       if (!clips[i].parentNode.hidden) { play(i); return; }
     }
   }
+  // Playback speed (#61), the browser's own rate, so nothing is re-encoded.
+  // Loading a clip resets playbackRate to defaultPlaybackRate, so both are
+  // set, which keeps the speed from one clip to the next. A clip read from
+  // the camera only arrives as fast as the camera sends it, so at the top
+  // speeds it pauses to load; a saved one does not.
+  var speedOpts = Array.prototype.slice.call(document.querySelectorAll('.rec-speed .seg-opt'));
+  var rates = speedOpts.map(function (o) { return +o.dataset.rate; });
+  var speed = 1;
+  function setSpeed(r) {
+    speed = r;
+    video.defaultPlaybackRate = r;
+    video.playbackRate = r;
+    speedOpts.forEach(function (o) { o.setAttribute('aria-checked', +o.dataset.rate === r ? 'true' : 'false'); });
+  }
+  speedOpts.forEach(function (o) { o.addEventListener('click', function () { setSpeed(+o.dataset.rate); }); });
+  video.addEventListener('loadedmetadata', function () { if (video.playbackRate !== speed) video.playbackRate = speed; });
+  function stepSpeed(d) {
+    var i = rates.indexOf(speed) + d;
+    if (i >= 0 && i < rates.length) setSpeed(rates[i]);
+  }
+
   document.getElementById('rec-prev').addEventListener('click', function () { step(-1); });
   document.getElementById('rec-next').addEventListener('click', function () { step(1); });
   video.addEventListener('ended', function () { step(1); });
@@ -107,5 +128,7 @@
     if (t === 'INPUT' || t === 'TEXTAREA') return;
     if (e.key === 'ArrowRight' && e.altKey) step(1);
     if (e.key === 'ArrowLeft' && e.altKey) step(-1);
+    if (e.key === '>') stepSpeed(1);
+    if (e.key === '<') stepSpeed(-1);
   });
 })();

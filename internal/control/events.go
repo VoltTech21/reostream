@@ -52,6 +52,12 @@ type eventRelay struct {
 	wake     func(camera string, on bool)
 	reported map[string]bool
 
+	// label reads what a battery camera's clip of its motion was tagged
+	// with, and woke is when each camera's motion from waking began. See
+	// labelMotion.
+	label func(camera string, from, to time.Time) ([]string, bool)
+	woke  map[string]time.Time
+
 	// mq is the running relay's publisher, closed by the next syncRelay
 	// before it opens its own, so that the old connection's "offline" is
 	// said before the new one's "online". discovered is every Home
@@ -131,11 +137,25 @@ type motionHooker interface {
 // returns at once: the supervisor calls it from its watch loop, and a
 // Frigate call can take seconds.
 func (r *eventRelay) batteryMotion(camera string, on bool) {
+	now := time.Now()
 	r.mu.Lock()
 	h := r.handle
+	if r.woke == nil {
+		r.woke = map[string]time.Time{}
+	}
+	from := r.woke[camera]
+	if on {
+		r.woke[camera] = now
+	} else {
+		delete(r.woke, camera)
+	}
 	r.mu.Unlock()
-	if h != nil {
-		go h(alarms.Change{Camera: camera, Kind: "motion", On: on, Time: time.Now()})
+	if h == nil {
+		return
+	}
+	go h(alarms.Change{Camera: camera, Kind: "motion", On: on, Time: now})
+	if !on && !from.IsZero() {
+		go r.labelMotion(camera, from, now)
 	}
 }
 

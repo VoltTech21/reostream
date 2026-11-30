@@ -3,6 +3,14 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.13
+
+Battery cameras report person, vehicle and animal from the clip they save to their card,
+after the motion. Recordings play from 0.25x to 16x. Claiming the install signs you in. A
+camera behind an NVR that comes back after going dark no longer stays dark until a restart.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.13>
+
 ## 0.2.12
 
 Live view in the page plays closer to live. A camera that allows only one connection can be

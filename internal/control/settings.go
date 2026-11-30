@@ -320,7 +320,7 @@ func osdCorners() []osdCorner {
 // what a person actually changes, so they do not have to edit raw XML.
 //
 // Every XPath here comes from testdata/livefixtures, a real RLC-810A's own
-// replies (osd2.xml, isp.xml, led.xml), not from guessing at Reolink's
+// replies (osd2.bcxml, isp.bcxml, led.bcxml), not from guessing at Reolink's
 // schema: an earlier version of this file invented paths such as
 // "Osd/osdChannel/name" and "Isp/Isp/bright" that do not exist in any
 // document this camera actually sends (the real names are

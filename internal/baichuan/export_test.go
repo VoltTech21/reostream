@@ -9,3 +9,11 @@ func SetStallTimeout(d time.Duration) (restore func()) {
 	stallTimeout = d
 	return func() { stallTimeout = old }
 }
+
+// SetStrayReset shortens strayReset for a test of package baichuan_test,
+// and returns the function that puts it back.
+func SetStrayReset(d time.Duration) (restore func()) {
+	old := strayReset
+	strayReset = d
+	return func() { strayReset = old }
+}

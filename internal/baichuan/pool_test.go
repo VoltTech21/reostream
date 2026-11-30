@@ -352,3 +352,52 @@ func TestPoolStreamsFromARecorderThatDoesNotEchoTheCounter(t *testing.T) {
 	sub := openSub(t, p, nvr.Addr(), 3, baichuan.StreamSub)
 	frames(t, sub, 3, baichuan.StreamSub, 5)
 }
+
+// #62: behind an RLN8-410, a channel went dark, and every retry while it
+// was dark left a request at the recorder. When the channel came back the
+// recorder served those old requests and answered the stream's current one
+// with nothing but its status reply, so the stream dropped every frame as
+// another preview's and stayed dark for hours, until a restart. Only a new
+// connection gets the recorder to serve the request that is asked now.
+func TestPoolReconnectsWhenTheRecorderServesOnlyAnOldRequest(t *testing.T) {
+	defer baichuan.SetStrayReset(300 * time.Millisecond)()
+	nvr := fakenvr.New(t, h265Capture(t))
+	nvr.StuckAfterDark = true
+	p := baichuan.NewPool()
+	other := openSub(t, p, nvr.Addr(), 1, baichuan.StreamMain)
+	sub := openSub(t, p, nvr.Addr(), 3, baichuan.StreamMain)
+	frames(t, sub, 3, baichuan.StreamMain, 3)
+
+	// The channel goes dark; the stream gives up and retries twice.
+	nvr.Silence(3, true)
+	sub.Close()
+	sub = openSub(t, p, nvr.Addr(), 3, baichuan.StreamMain)
+	sub.Close()
+	sub = openSub(t, p, nvr.Addr(), 3, baichuan.StreamMain)
+	// The status reply to that last request comes in before the channel
+	// does, as it did on the recorder: the request was hours old by then.
+	time.Sleep(50 * time.Millisecond)
+	nvr.Silence(3, false)
+
+	// The connection is dropped, ending every stream on it, so each can
+	// start again on a new one.
+	ended := func(r *baichuan.Sub, what string) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for open := true; open; {
+			select {
+			case _, open = <-r.Messages():
+			case <-timeout:
+				t.Fatal(what)
+			}
+		}
+	}
+	ended(sub, "the stream is still waiting on a connection where the recorder serves only an old request")
+	ended(other, "the other stream on that connection did not end with it")
+
+	sub = openSub(t, p, nvr.Addr(), 3, baichuan.StreamMain)
+	frames(t, sub, 3, baichuan.StreamMain, 3)
+	if got := nvr.Accepts(); got != 2 {
+		t.Fatalf("%d connections to the recorder, want 2", got)
+	}
+}

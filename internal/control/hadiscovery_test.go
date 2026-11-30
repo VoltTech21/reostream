@@ -79,8 +79,23 @@ func TestDiscoveryForABatteryCamera(t *testing.T) {
 	docs := discoveryByTopic(t, haDiscoveryMessages("cams", "", []config.Camera{
 		{Name: "garden", UID: "95270000ABCDEFGH", Address: "192.0.2.20", Streams: []string{"main"}},
 	}))
-	if len(docs) != 2 {
-		t.Fatalf("got %v, want motion and battery", docs)
+	// Person, vehicle and animal come from the camera's clip of each
+	// motion (#37).
+	if len(docs) != 5 {
+		t.Fatalf("got %v, want motion, battery, person, vehicle and animal", docs)
+	}
+	for _, k := range []string{"person", "vehicle", "animal"} {
+		if docs["homeassistant/binary_sensor/reostream_garden/"+k+"/config"]["device_class"] != "occupancy" {
+			t.Errorf("battery camera has no %s", k)
+		}
+	}
+	// Without its waking watched, nothing reports them.
+	off := false
+	quiet := discoveryByTopic(t, haDiscoveryMessages("cams", "", []config.Camera{
+		{Name: "garden", UID: "95270000ABCDEFGH", Address: "192.0.2.20", Streams: []string{"main"}, MotionWake: &off},
+	}))
+	if len(quiet) != 2 {
+		t.Fatalf("with motion_wake = false got %v, want motion and battery", quiet)
 	}
 	if _, ok := docs["homeassistant/binary_sensor/reostream_garden/motion/config"]; !ok {
 		t.Error("battery camera has no motion")
@@ -343,7 +358,7 @@ func TestHAInitialStates(t *testing.T) {
 	}
 	want := []string{
 		"reostream/drive/motion=OFF", "reostream/drive/person=OFF", "reostream/drive/vehicle=OFF", "reostream/drive/animal=OFF",
-		"reostream/porch/motion=OFF",
+		"reostream/porch/motion=OFF", "reostream/porch/person=OFF", "reostream/porch/vehicle=OFF", "reostream/porch/animal=OFF",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)

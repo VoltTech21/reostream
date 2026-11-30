@@ -416,6 +416,9 @@ func New(opts Options) (*Server, error) {
 	if h, ok := opts.Supervisor.(motionHooker); ok {
 		h.SetMotionHook(relay.batteryMotion)
 	}
+	relay.mu.Lock()
+	relay.label = srv.readClipLabels
+	relay.mu.Unlock()
 	return srv, nil
 }
 

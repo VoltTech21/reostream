@@ -128,9 +128,10 @@ The claim token is in the container's log (Docker tab, click the icon, Logs).
 
 ### Home Assistant
 
-Home Assistant OS and Supervised installs run reostream as an add-on, and its page opens
-in Home Assistant's sidebar. In **Settings > Add-ons > Add-on Store**, open the menu at the
-top right, choose **Repositories**, and add
+Home Assistant OS and Supervised installs run reostream as an app (an add-on before
+Home Assistant 2026.2), and its page opens in Home Assistant's sidebar. In **Settings >
+Apps**, choose **Install app** to open the **App store** (before 2026.2: **Settings >
+Add-ons > Add-on Store**), open the menu at the top right, choose **Repositories**, and add
 `https://github.com/VoltTech21/reostream-homeassistant`. Then install **reostream** from the
 store and start it.
 
@@ -545,6 +546,10 @@ password = "$BACKYARD_PW"
 - Motion: live, with nothing to set up. When the camera wakes for motion, reostream wakes
   its stream within about a second, so the presence stream carries the motion live, and
   reports it (`reostream/<camera>/motion` on MQTT). See [Motion](#motion) below.
+- What it saw: once the camera has saved its clip of the motion to its card, reostream reads
+  the clip's tags and sends them as `person`, `vehicle` or `animal` (and to Frigate as its
+  labels), about half a minute after the motion. That is one short session with the
+  camera just after it finishes recording. A camera with no card sends motion only.
 - Its streams stay on demand whatever `streams` lists. Only `always_on` (below) keeps it
   awake, and only on one with constant power.
 

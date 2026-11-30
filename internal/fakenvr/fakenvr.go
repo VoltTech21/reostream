@@ -85,7 +85,15 @@ type Recorder struct {
 	// offset, for a recorder that does not echo it: a client must still
 	// tell its previews apart by channel and stream.
 	NoCounterEcho bool
-	maxConns      int
+
+	// StuckAfterDark models #62 on an RLN8-410. A preview asked for while
+	// its channel is dark (see Silence) is served once the channel comes
+	// back, under that request's offset, and a stop does not end it. Every
+	// later request for the channel on that connection is answered with an
+	// empty status reply carrying its offset, and no media. Only a new
+	// connection is served normally.
+	StuckAfterDark bool
+	maxConns       int
 }
 
 // New starts a fake recorder serving the media in capture, a server-side
@@ -287,6 +295,8 @@ func (r *Recorder) serve(c net.Conn) {
 	done := make(chan struct{})
 	defer close(done)
 	running := map[[2]int]chan struct{}{}
+	// pinned is each channel StuckAfterDark has stuck on this connection.
+	pinned := map[int]bool{}
 	r.mu.Lock()
 	r.running[c] = running
 	r.mu.Unlock()
@@ -344,6 +354,24 @@ func (r *Recorder) serve(c net.Conn) {
 		}
 		r.mu.Lock()
 		r.starts = append(r.starts, p)
+		stuck := r.StuckAfterDark
+		r.mu.Unlock()
+		if stuck {
+			ack := baichuan.Header{MsgID: baichuan.MsgIDVideo, Class: baichuan.ClassModern24, EncOffset: m.Header.EncOffset}
+			if out.Write(ack, nil) != nil {
+				return
+			}
+			switch {
+			case pinned[p.Channel]:
+				continue
+			case r.isSilent(p.Channel):
+				pinned[p.Channel] = true
+				// Nothing ends it but the connection.
+				go r.send(c, m.Header.EncOffset, p.Channel, make(chan struct{}), done)
+				continue
+			}
+		}
+		r.mu.Lock()
 		stop := make(chan struct{})
 		running[key] = stop
 		r.mu.Unlock()

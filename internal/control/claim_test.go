@@ -600,3 +600,34 @@ func TestClaimIsRaceFreeAgainstConcurrentRequests(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+// #57: the browser that claimed the install has just set its password, so
+// it lands on the dashboard signed in rather than on a sign-in page asking
+// for the password it was never told it would need.
+func TestClaimingSignsTheBrowserIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path})
+
+	rec := postClaim(t, s, "correct-horse-battery")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("claim answered %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].HttpOnly {
+		t.Fatalf("claim set cookies %v, want one HttpOnly session cookie", cookies)
+	}
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "192.168.1.10:5000"
+	req.AddCookie(cookies[0])
+	home := httptest.NewRecorder()
+	s.Handler().ServeHTTP(home, req)
+	// A new install has no cameras, so the dashboard sends it on to setup.
+	if loc := home.Header().Get("Location"); home.Code != http.StatusOK && loc != "/setup" {
+		t.Fatalf("/ with the claim's cookie answered %d to %q, want the dashboard or setup", home.Code, loc)
+	}
+	// Anyone else still has to sign in.
+	if rec := getFrom(t, s, "/"); rec.Header().Get("Location") != "/login" {
+		t.Fatalf("/ without a cookie went to %q, want /login", rec.Header().Get("Location"))
+	}
+}

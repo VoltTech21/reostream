@@ -63,13 +63,19 @@ func (s *Server) serveLogin(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "login.html", loginPage{Title: "Sign in", Failed: true})
 		return
 	}
+	s.signIn(w, r, auth.CookieName)
+}
+
+// signIn starts a session for the browser that sent r and sends it to the
+// dashboard.
+func (s *Server) signIn(w http.ResponseWriter, r *http.Request, cookieName string) {
 	tok, err := s.sessions.Issue()
 	if err != nil {
 		http.Error(w, "could not start a session", http.StatusInternalServerError)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     auth.CookieName,
+		Name:     cookieName,
 		Value:    tok,
 		Path:     cookiePath(r),
 		HttpOnly: true,

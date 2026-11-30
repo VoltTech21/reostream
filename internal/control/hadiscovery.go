@@ -80,20 +80,28 @@ func haKind(kind string) (haEntity, bool) {
 // haLearned.
 func haEntities(c config.Camera) []haEntity {
 	motion := haEntity{component: "binary_sensor", object: "motion", name: "Motion", deviceClass: "motion"}
+	objects := []haEntity{
+		{component: "binary_sensor", object: "person", name: "Person", deviceClass: "occupancy"},
+		{component: "binary_sensor", object: "vehicle", name: "Vehicle", deviceClass: "occupancy"},
+		{component: "binary_sensor", object: "animal", name: "Animal", deviceClass: "occupancy"},
+	}
 	var out []haEntity
 	switch {
 	case c.UID != "":
 		out = append(out, motion, haEntity{component: "sensor", object: "battery", name: "Battery",
 			deviceClass: "battery", unit: "%", diagnostic: true})
+		// Its motion is seen from its waking, and labelled from its clip
+		// once written (#37, cliplabel.go), so only when that is watched.
+		if c.WakesForMotion() && !c.AlwaysOn {
+			out = append(out, objects...)
+		}
 	case c.Battery:
 		// Behind a hub: its motion comes from motion_topic, and its
 		// alarms are not read, which would hold the hub's session for it.
 		out = append(out, motion)
 	case c.Channel == 0 && len(c.Streams) > 0:
-		out = append(out, motion,
-			haEntity{component: "binary_sensor", object: "person", name: "Person", deviceClass: "occupancy"},
-			haEntity{component: "binary_sensor", object: "vehicle", name: "Vehicle", deviceClass: "occupancy"},
-			haEntity{component: "binary_sensor", object: "animal", name: "Animal", deviceClass: "occupancy"})
+		out = append(out, motion)
+		out = append(out, objects...)
 	case c.MotionTopic != "":
 		out = append(out, motion)
 	}
