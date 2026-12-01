@@ -218,3 +218,76 @@ func BenchmarkSound(b *testing.B) {
 		}
 	}
 }
+
+// While someone talks through the camera, a live view fades the stream's
+// sound out, and once they stop fades it back in, with no jump.
+func TestALiveViewIsSilentWhileSomeoneTalks(t *testing.T) {
+	enc, _ := aac.NewEncoder(aac.Config{SampleRate: 48000, Channels: 1, Quality: 0.6})
+	loud := tone(48000, 440, 1024*150)
+	var frames [][]byte
+	for i := 0; i+1024 <= len(loud); i += 1024 {
+		if b, _ := enc.Encode(loud[i : i+1024]); len(b) > 0 {
+			frames = append(frames, b)
+		}
+	}
+	ctrl, _ := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	defer ctrl.Close()
+	conn, _ := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	defer conn.Close()
+	key, salt := bytes.Repeat([]byte{3}, 16), bytes.Repeat([]byte{5}, 14)
+	out, _ := newAudioOut(audioParams{on: true, pt: 110, ptimeMS: 20, bitrate: audioBitrate}, conn, ctrl.LocalAddr().(*net.UDPAddr), key, salt, 7)
+	defer out.close()
+
+	// What the send loop does, frame by frame: the stream's sound keeps
+	// flowing, faded out while talk's blocks keep coming.
+	for i, f := range frames {
+		out.muted = i >= 30 && i < 90 // frames of 21.3 ms: packets 32 to 96
+		out.aac(f, true)
+	}
+	dec, _ := srtp.CreateContext(key, salt, srtp.ProtectionProfileAes128CmHmacSha1_80)
+	od, _ := opus.NewDecoder(audioRate, 1)
+	var levels []float64
+	buf := make([]byte, 1500)
+	ctrl.SetReadDeadline(time.Now().Add(4 * time.Second))
+	for {
+		n, _, err := ctrl.ReadFromUDP(buf)
+		if err != nil {
+			break
+		}
+		plain, err := dec.DecryptRTP(nil, buf[:n], nil)
+		if err != nil {
+			continue
+		}
+		var p rtp.Packet
+		p.Unmarshal(plain)
+		pcm := make([]int16, 960)
+		k, _ := od.Decode(p.Payload, pcm)
+		s := 0.0
+		for _, v := range pcm[:k] {
+			s += float64(v) * float64(v)
+		}
+		levels = append(levels, math.Sqrt(s/float64(max(k, 1))))
+	}
+	if len(levels) < 140 {
+		t.Fatalf("%d packets", len(levels))
+	}
+	peak := func(x []float64) float64 {
+		m := 0.0
+		for _, v := range x {
+			m = max(m, v)
+		}
+		return m
+	}
+	loudBefore, quietDuring, loudAfter := peak(levels[5:28]), peak(levels[40:94]), peak(levels[len(levels)-10:])
+	// Coming back, the level climbs: no packet near the end of the talk
+	// stretch is already at full level.
+	for i := 96; i < 106 && i < len(levels); i++ {
+		if levels[i] > loudBefore*0.95 {
+			t.Fatalf("packet %d already at %.0f of %.0f: the sound came back with a jump", i, levels[i], loudBefore)
+		}
+	}
+	t.Logf("before %.0f, during talk %.0f, after %.0f", loudBefore, quietDuring, loudAfter)
+	if quietDuring > loudBefore/10 || loudAfter < loudBefore/2 {
+		t.Fatalf("before %.0f, during talk %.0f, after %.0f", loudBefore, quietDuring, loudAfter)
+	}
+}

@@ -1,8 +1,12 @@
 package talk
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
+	"time"
+
+	"github.com/VoltTech21/reostream/internal/baichuan"
 )
 
 func sine(n, rate int, hz float64) []int16 {
@@ -91,5 +95,94 @@ func TestSetGainTakesDecibels(t *testing.T) {
 	s.SetGain(-12)
 	if math.Abs(s.gain-0.2512) > 0.001 {
 		t.Errorf("-12 dB is %v, want 0.2512", s.gain)
+	}
+}
+
+// returnPayload is one talk return block as an FE-P sends it, with every
+// microphone sample set to n.
+func returnPayload(n int16) []byte {
+	p := make([]byte, 64+4*baichuan.TalkReturnSamples)
+	copy(p, "01dcH264")
+	binary.LittleEndian.PutUint32(p[8:], 4096)
+	binary.LittleEndian.PutUint32(p[12:], 40)
+	copy(p[30:], "NONE")
+	for i := range baichuan.TalkReturnSamples {
+		binary.LittleEndian.PutUint16(p[64+2*i:], uint16(n))
+	}
+	return p
+}
+
+// The talk connection is drained for the whole session, however many
+// blocks the camera sends (it sends two messages every 64 ms, and an
+// undrained connection stops reading after 256); the newest blocks reach a
+// slow reader, and the camera's answer to talk close is seen.
+func TestTalkConnectionIsDrainedAndReturnsReachTheReader(t *testing.T) {
+	msgs := make(chan baichuan.Message)
+	returns := make(chan baichuan.TalkReturn, returnBacklog)
+	closeAck := make(chan struct{})
+	go drain(msgs, returns, closeAck)
+	for i := range 400 {
+		msgs <- baichuan.Message{Header: baichuan.Header{MsgID: baichuan.MsgIDTalk}, Payload: returnPayload(int16(i))}
+		msgs <- baichuan.Message{Header: baichuan.Header{MsgID: baichuan.MsgIDTalk}} // the empty ack to a block sent
+	}
+	msgs <- baichuan.Message{Header: baichuan.Header{MsgID: baichuan.MsgIDTalkClose}}
+	select {
+	case <-closeAck:
+	case <-time.After(time.Second):
+		t.Fatal("the answer to talk close was not seen")
+	}
+	close(msgs)
+	var last int16
+	n := 0
+	for r := range returns {
+		last = r.Mic[0]
+		n++
+	}
+	if n != returnBacklog || last != 399 {
+		t.Fatalf("%d blocks kept, the last %d; want the newest %d ending at 399", n, last, returnBacklog)
+	}
+}
+
+// Live listeners are muted only while the talker has spoken recently, not
+// for the whole talk session, and a room's noise does not count as speech.
+func TestLiveListenersAreMutedOnlyAroundSpeech(t *testing.T) {
+	old := muteHold
+	muteHold = 150 * time.Millisecond
+	defer func() { muteHold = old }()
+
+	s := &Session{returns: make(chan baichuan.TalkReturn, 8)}
+	heard, stop := Listen("door")
+	defer stop()
+	s.Share("door")
+	block := baichuan.TalkReturn{Mic: make([]int16, 1024), Ref: make([]int16, 1024)}
+
+	s.voiced.Store(time.Now().UnixNano())
+	s.returns <- block
+	select {
+	case pcm := <-heard:
+		if rmsOf(pcm) != 0 {
+			t.Fatal("the muting block was not silence")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("not muted right after speech")
+	}
+	time.Sleep(200 * time.Millisecond)
+	s.returns <- block
+	select {
+	case <-heard:
+		t.Fatal("still muted after muteHold")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(s.returns)
+
+	if rmsOf(sine(1600, 16000, 200)) < speechLevel || rmsOf(make([]int16, 1600)) >= speechLevel {
+		t.Fatal("speechLevel does not tell a voice from silence")
+	}
+	quiet := sine(1600, 16000, 200)
+	for i := range quiet {
+		quiet[i] /= 30 // a room's noise, about RMS 235
+	}
+	if rmsOf(quiet) >= speechLevel {
+		t.Fatalf("noise at RMS %.0f counted as speech", rmsOf(quiet))
 	}
 }

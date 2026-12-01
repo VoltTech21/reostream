@@ -28,16 +28,36 @@ type TalkSession interface {
 // Talker opens a talk session on a camera.
 type Talker func(ctx context.Context, camera string) (TalkSession, error)
 
+// TalkSound signals, a block at a time, while someone talking through a
+// camera has spoken lately (talk.Listen), for a live view to fade the
+// camera's sound out so the talker never hears themselves: the Home app
+// only ever plays live, and the streams a recorder reads keep both
+// sides.
+type TalkSound func(camera string) (<-chan []int16, func())
+
+// talkSoundHold is how long after the last block a view starts fading
+// the camera's sound back in: three blocks of 64 ms, past any gap in the
+// camera's sending.
+const talkSoundHold = 200 * time.Millisecond
+
 const (
-	// talkQuiet is the RMS below which a packet is taken for silence: a
-	// phone may send its microphone whenever the view is open, and only
-	// speech should open the camera's speaker.
-	talkQuiet = 300
+	// talkVoice is the RMS at which the phone's microphone counts as
+	// speech, and talkOnset how many packets of it in a row (20 ms each)
+	// open the camera's speaker. A phone sends its microphone whenever
+	// the button is on; at 300 a room's noise opened the speaker and muted
+	// the view (12-01), where speech is well over 1000.
+	talkVoice = 1000
+	talkOnset = 3
 )
 
 // talkHangup closes the camera's talk session after this long without
-// speech, so an open view does not hold the speaker. A variable for tests.
-var talkHangup = 3 * time.Second
+// speech, or when the view ends. Long, because a camera pauses its own
+// audio stream for about 0.7 s each time a talk session opens and again
+// when it closes (the fisheye, 12-01: 688 and 782 ms): closed 3 s after the
+// last word, that pause landed just after the sound had come back, in the
+// middle of a conversation. Kept open, the camera's sound runs normally,
+// and the next sentence goes out with no reconnect. A variable for tests.
+var talkHangup = 20 * time.Second
 
 // readAudio reads the phone's side of the audio port until conn closes:
 // its receiver reports, counted in stats, and, when talk is set, its
@@ -107,6 +127,7 @@ type talkBack struct {
 	sess   TalkSession
 	spoke  time.Time
 	failed time.Time
+	run    int // packets of speech in a row
 }
 
 func (t *talkBack) packet(payload []byte) {
@@ -122,8 +143,14 @@ func (t *talkBack) packet(payload []byte) {
 		return
 	}
 	pcm := t.pcm[:n]
+	voiced := rms(pcm) >= talkVoice
+	if voiced {
+		t.run++
+	} else {
+		t.run = 0
+	}
 	if t.sess == nil {
-		if rms(pcm) < talkQuiet {
+		if t.run < talkOnset {
 			return
 		}
 		// A camera that refused, one with no speaker say, is not asked
@@ -142,7 +169,7 @@ func (t *talkBack) packet(payload []byte) {
 		t.sess = sess
 		log.Printf("homekit: %s: talk from the Home app", t.camera)
 	}
-	if rms(pcm) >= talkQuiet {
+	if voiced {
 		t.spoke = time.Now()
 	}
 	if err := t.sess.Write(audioRate, pcm); err != nil {

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 
 	"github.com/VoltTech21/reostream/internal/baichuan"
 )
@@ -23,12 +22,10 @@ const (
 	msgSetSleepState = 575
 )
 
-var noPrivacyMode sync.Map // camera name -> true once a write was refused
-
 type privacyModeView struct{ On bool }
 
 func (s *Server) readPrivacyMode(ctx context.Context, conn *baichuan.Conn, cam string, page *cameraPage) {
-	if _, refused := noPrivacyMode.Load(cam); refused {
+	if _, refused := s.noPrivacyMode.Load(cam); refused {
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, readTimeout)
@@ -88,7 +85,7 @@ func (s *Server) servePrivacyMode(w http.ResponseWriter, r *http.Request) {
 	}
 	if status != 200 {
 		if status == 400 || status == 405 {
-			noPrivacyMode.Store(cam.Name, true)
+			s.noPrivacyMode.Store(cam.Name, true)
 		}
 		flash(WriteResult{Outcome: "refused", Detail: "this camera does not take privacy mode (" + baichuan.ExplainStatus(status) + ")"})
 		return

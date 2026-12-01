@@ -172,9 +172,32 @@ Three cameras heard it, which is the point of the test: a camera mixing the audi
 own stream digitally, rather than playing it, would move only its own number. It is a real
 sound in the room.
 
-The talking camera hearing it *less* than a neighbor is not a mistake. Echo cancellation
-suppresses a camera's own speaker in its own microphone, which is what that hardware is
-for.
+The talking camera hearing it *less* than a neighbor is placement, not echo cancellation:
+the camera cancels nothing itself. Its own microphone carries its speaker at full strength,
+both in its stream's audio and in the talk return below; the Reolink app cancels the echo
+on the phone.
+
+## The talk return
+
+In full duplex (`FDX`) with `mixAudioStream`, the camera sends message 202 back from the
+talk open on, every 64 ms, whether or not anything is being sent to it (an FE-P fisheye,
+12-01). Each payload is 4160 bytes, plaintext:
+
+| offset | contents |
+|---|---|
+| 0 | `01dc` `H264`: a P frame's media header, though nothing in the block is video |
+| 8 | 4096, the length after the inner header (u32 LE) |
+| 12 | 40, the inner header's length |
+| 16 | microseconds, stepping 64,000 a block |
+| 24 | inner header: `f9 23 00 02 04 00` `NONE`, then a table of 0x800 byte sections |
+| 64 | 1024 samples, s16le at 16 kHz: the microphone |
+| 2112 | 1024 samples: what the speaker played, all zero while it plays nothing |
+
+Measured with a 1 kHz tone at amplitude 6000 through the speaker: the second section came
+back at RMS 4263, the tone as sent; the first at RMS 14740, the room plus the tone 78.7 dB
+over its quiet level. That pair is what an echo canceller needs, and it is how the Reolink
+app keeps a talker from hearing themselves. A client that reads none of it must still drain
+the connection: two messages every 64 ms fill a 256 message buffer in about 8 s.
 
 Status is a 16 bit little endian field at bytes 16 and 17, not two independent bytes.
 Reading it a byte at a time turns 400 into 144 and hides what the camera is telling you.

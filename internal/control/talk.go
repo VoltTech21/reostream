@@ -60,6 +60,9 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 	}
 	defer sess.Close()
 	sess.SetGain(cam.TalkGainDB)
+	// Live players elsewhere (a Home app watching the camera) play silence
+	// while this is open; see talk.Listen.
+	sess.Share(cam.Name)
 	if cam.RecordTalk {
 		// Started once the camera has taken the session, so a refused talk
 		// saves nothing; Stop runs its tail after the button is let go.

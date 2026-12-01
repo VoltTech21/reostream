@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -87,6 +88,9 @@ func main() {
 	haIngress := flag.Bool("ha-ingress", false, "trust Home Assistant's ingress proxy (172.30.32.2) to say the page's path prefix and to have signed the user in. Set by the Home Assistant add-on; nothing else should need it")
 	recorderStreams := flag.Int("recorder-streams-per-connection", -1, fmt.Sprintf("how many streams one connection to an NVR or Home Hub carries before another is opened (default %d); 0 gives every stream its own connection, which a recorder that holds about ten connections runs out of. Cameras on their own always get one connection per stream", baichuan.DefaultMaxPreviews))
 	flag.Parse()
+	// The first line of every log, so a log pasted into an issue says what
+	// it came from.
+	log.Printf("reostream %s starting (%s/%s)", control.Version(), runtime.GOOS, runtime.GOARCH)
 	stream.SetRecorderSharing(*recorderStreams)
 
 	d, err := startup(*configFlag, *dataDir, *listenOverride, *rtspListenOverride, *controlListenOverride, *streamBase,
@@ -424,6 +428,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		Talk: func(ctx context.Context, camera string) (homekit.TalkSession, error) {
 			return cameraTalker{name: camera, sup: sup}.Open(ctx)
 		},
+		TalkSound: talk.Listen,
 	}
 	if ctl != nil {
 		hkOpts.Snap = ctl.Snap
@@ -741,6 +746,9 @@ func (c cameraTalker) Open(ctx context.Context) (rtsp.TalkSession, error) {
 		return nil, err
 	}
 	sess.SetGain(c.sup.TalkGainDB(c.name))
+	// Live players (the Home app's) play silence while this is open, so
+	// the talker never hears themselves; see talk.Listen.
+	sess.Share(c.name)
 	return sess, nil
 }
 

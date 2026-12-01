@@ -106,6 +106,11 @@ type audioOut struct {
 	// time: each may leave a small gap the phone has to cover.
 	restarts int
 	bad      int // camera frames that would not decode, each dropped
+
+	// muted fades the sound out, quickly, while someone talks through the
+	// camera, and back in slowly after; level is where the fade stands.
+	muted bool
+	level float64
 }
 
 func newAudioOut(p audioParams, conn *net.UDPConn, peer *net.UDPAddr, key, salt []byte, ssrc uint32) (*audioOut, error) {
@@ -128,10 +133,19 @@ func newAudioOut(p audioParams, conn *net.UDPConn, peer *net.UDPAddr, key, salt 
 		p: p, conn: conn, peer: peer, srtp: ctx, ssrc: ssrc, dec: dec, enc: enc,
 		frame: audioRate * p.ptimeMS / 1000, seq: uint16(randU32()), ts: randU32(),
 		queue: make(chan pacedPacket, pacedQueue), done: make(chan struct{}),
+		level: 1,
 	}
 	go a.pace()
 	return a, nil
 }
+
+// The fade for talk: out over 20 ms, so the talker's voice never comes
+// through; back in over 400 ms, so the camera's sound returns without a
+// jump. Per sample at 16 kHz.
+const (
+	fadeOut = 1.0 / 320
+	fadeIn  = 1.0 / 6400
+)
 
 const (
 	// paceLead is how far ahead of now the first packet is due, so the
@@ -221,6 +235,23 @@ func (a *audioOut) aac(adts []byte, send bool) error {
 	}
 	if r := a.dec.SampleRate(); r != audioRate && r > 0 {
 		pcm = resample(pcm, r, audioRate)
+	}
+	return a.addPCM(pcm, send)
+}
+
+// addPCM sends 16 kHz mono sound, the camera's stream decoded or the
+// silence played during talk, as whole Opus packets.
+func (a *audioOut) addPCM(pcm []int16, send bool) error {
+	if a.muted || a.level < 1 {
+		pcm = append([]int16(nil), pcm...)
+		for i, v := range pcm {
+			if a.muted {
+				a.level = max(0, a.level-fadeOut)
+			} else {
+				a.level = min(1, a.level+fadeIn)
+			}
+			pcm[i] = int16(float64(v) * a.level)
+		}
 	}
 	a.pcm = append(a.pcm, pcm...)
 	for len(a.pcm) >= a.frame {

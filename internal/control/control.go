@@ -173,6 +173,13 @@ type Options struct {
 type Server struct {
 	opts Options
 
+	// noPrivacyMode holds the cameras that refused a privacy mode write,
+	// camera name -> true, so the switch is not offered again. On the
+	// server, not the package: package-wide, it outlived the server that
+	// learned it, and a test run again in the same process found its
+	// camera already marked.
+	noPrivacyMode sync.Map
+
 	// hk is the HomeKit bridge, set after New by SetHomeKit.
 	hkMu sync.Mutex
 	hk   HomeKit

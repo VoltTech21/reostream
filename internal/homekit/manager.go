@@ -26,6 +26,8 @@ type ManagerOptions struct {
 	// Talk opens a camera's speaker; nil leaves the Home app's talk
 	// button out.
 	Talk Talker
+	// TalkSound gives silence while a talk session is open on a camera.
+	TalkSound TalkSound
 }
 
 // Manager runs the bridge the config asks for, and builds it again when
@@ -149,7 +151,7 @@ func (m *Manager) start() error {
 	}
 	opts := Options{
 		Dir: m.opts.Dir, Name: hk.Name, Port: hk.Port, Pin: hk.Pin,
-		Version: m.opts.Version, Cameras: cams, Snap: m.opts.Snap, Talk: m.opts.Talk,
+		Version: m.opts.Version, Cameras: cams, Snap: m.opts.Snap, Talk: m.opts.Talk, TalkSound: m.opts.TalkSound,
 	}
 	if sub := m.opts.Subscribe; sub != nil {
 		opts.Feed = func(camera string, choice int) (<-chan []byte, func(), bool) {

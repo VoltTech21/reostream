@@ -20,8 +20,35 @@
 
   var ws = null, ctx = null, src = null, proc = null, stream = null, held = false;
 
+  // The page's players are muted while the button is held, and for a
+  // moment after, so the talker does not hear themselves come back from
+  // the camera's microphone: walkie-talkie style, as the Reolink app does.
+  // The stream reaches the page about a second behind, and the camera
+  // pauses its own sound for about 0.8 s when the talk session closes, at
+  // the release; the wait covers both before each player gets back the
+  // sound it had.
+  var unmuteAfter = 2500, unmuteTimer = null, wasMuted = null;
+  function muteLive() {
+    clearTimeout(unmuteTimer);
+    if (wasMuted) return;
+    wasMuted = new Map();
+    document.querySelectorAll('video').forEach(function (v) {
+      wasMuted.set(v, v.muted);
+      v.muted = true;
+    });
+  }
+  function unmuteLiveSoon() {
+    clearTimeout(unmuteTimer);
+    unmuteTimer = setTimeout(function () {
+      if (!wasMuted) return;
+      wasMuted.forEach(function (m, v) { v.muted = m; });
+      wasMuted = null;
+    }, unmuteAfter);
+  }
+
   function stop() {
     held = false;
+    unmuteLiveSoon();
     btn.classList.remove('talking');
     if (proc) { proc.disconnect(); proc = null; }
     if (src) { src.disconnect(); src = null; }
@@ -34,6 +61,7 @@
     e.preventDefault();
     if (held) return;
     held = true;
+    muteLive();
     btn.classList.add('talking');
     say('connecting...');
     try {

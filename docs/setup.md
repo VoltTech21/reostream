@@ -453,6 +453,15 @@ a speaker never gets a back channel, because one that is sent a talk session any
 breaks talk until it reboots. Speech is sent to the camera over its own connection,
 opened when audio starts and closed a few seconds after it stops.
 
+The camera's microphone hears its own speaker, so a viewer of the stream hears the talker
+come back about a second later. In Frigate's live view that echo stays: the stream Frigate
+plays is the one it records, and recordings keep both sides. reostream's page and the Home
+app are only ever live, so they mute while someone talks: the page's player while its Talk
+button is held and 2.5 s after, the Home app from the talker's first word until about a
+second after their last. A camera also pauses its own sound for under a second when a
+talk session opens and when it closes, which the Home app keeps out of a conversation by
+holding its talk session open until 20 s after the last word.
+
 Talk gain turns speech up or down before it reaches the speaker, for the page's hold to
 talk and the back channel alike: -12 to +12 dB in steps of 3, set on the camera's Settings >
 Audio page or as `talk_gain_db` in its block. A limiter holds peaks at -1 dBFS whatever it
@@ -589,7 +598,10 @@ Each camera has:
   to remove the bridge in the Home app and add it again; every press after that rings.
 - talk: hold the microphone button in the Home app's full-screen view, and your voice
   comes out of the camera's speaker, as with the page's Talk button. A camera without a
-  speaker still shows the button, and the log says it has none when you try.
+  speaker still shows the button, and the log says it has none when you try. While anyone
+  talks through the camera, the Home app fades the camera's sound out, so you do not hear
+  yourself come back from its microphone, and fades it back in about a second after your
+  last word. The streams a recorder reads keep both sides.
 - a motion sensor, on while the camera reports motion or any object (person, vehicle,
   animal). It is on the camera itself, so the Home app's motion notifications carry the
   camera's picture: turn them on in the camera's settings in the Home app. A camera on its

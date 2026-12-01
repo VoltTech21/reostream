@@ -1,0 +1,79 @@
+package talk
+
+import (
+	"sync"
+	"time"
+)
+
+// Live listening during talk. While a talk session is open on a camera,
+// players that are only ever live (the Home app's live view) play silence
+// in place of the camera's sound, so the talker never hears themselves:
+// walkie-talkie style, as the Reolink app's push to talk. The streams a
+// recorder reads keep both sides, as the camera's own recordings do.
+//
+// Ducking the microphone only while the speaker played, from the talk
+// return's two halves, was built and tried first (12-01, the fisheye from
+// another room). It took the talker's voice from the speaker down 30 dB,
+// but a camera riding its own microphone gain hears the talker through a
+// closed door at RMS 7,000 to 13,000 even with the speaker silent, before
+// and between the speaker's words, and that came through. Echo
+// cancellation fared worse: the speaker is driven hard and the microphone
+// clips, and even the best linear filter fitted after the fact removed
+// 2 dB.
+
+var live = struct {
+	sync.Mutex
+	subs map[string]map[chan []int16]struct{}
+}{subs: map[string]map[chan []int16]struct{}{}}
+
+// Listen gives silence, in blocks of 1024 samples at 16 kHz paced by the
+// camera's own talk return, while someone talking through the camera has
+// spoken within muteHold; nothing arrives otherwise. A listener that falls behind loses blocks
+// rather than holding the talk session up.
+func Listen(camera string) (<-chan []int16, func()) {
+	ch := make(chan []int16, 16)
+	live.Lock()
+	if live.subs[camera] == nil {
+		live.subs[camera] = map[chan []int16]struct{}{}
+	}
+	live.subs[camera][ch] = struct{}{}
+	live.Unlock()
+	return ch, func() {
+		live.Lock()
+		delete(live.subs[camera], ch)
+		live.Unlock()
+	}
+}
+
+func publish(camera string, pcm []int16) {
+	live.Lock()
+	defer live.Unlock()
+	for ch := range live.subs[camera] {
+		select {
+		case ch <- pcm:
+		default:
+		}
+	}
+}
+
+// muteHold is how long after the talker's last speech live players stay
+// muted: their last words still have to come out of the speaker, back
+// into the camera's microphone and through the stream, well under a
+// second. Muting for the whole talk session, which stays open 3 s after
+// the last word so the next one is not clipped, kept the view silent too
+// long (12-01).
+var muteHold = 1200 * time.Millisecond
+
+// Share tells camera's live listeners someone is talking, a block of
+// silence for each block the camera sends back while the talker has spoken
+// within muteHold. Call once, right after Open.
+func (s *Session) Share(camera string) {
+	hold := muteHold
+	go func() {
+		for r := range s.Returns() {
+			if time.Since(time.Unix(0, s.voiced.Load())) < hold {
+				publish(camera, make([]int16, len(r.Mic)))
+			}
+		}
+	}()
+}

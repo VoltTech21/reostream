@@ -62,14 +62,15 @@ type liveCamera struct {
 	name  string
 	feed  Feed
 	talk  Talker
+	tsnd  TalkSound
 	mu    sync.Mutex
 	setup map[string]*liveSession // by session id, set up or running
 	last  []byte                  // the latest SetupEndpoints answer
 }
 
 // attachLive wires the camera's stream management to its sessions.
-func attachLive(cam *accessory.Camera, name string, feed Feed, talk Talker) *liveCamera {
-	lc := &liveCamera{name: name, feed: feed, talk: talk, setup: map[string]*liveSession{}}
+func attachLive(cam *accessory.Camera, name string, feed Feed, talk Talker, talkSound TalkSound) *liveCamera {
+	lc := &liveCamera{name: name, feed: feed, talk: talk, tsnd: talkSound, setup: map[string]*liveSession{}}
 	sm := cam.StreamManagement1
 	sm.SetupEndpoints.SetValueRequestFunc = func(v interface{}, r *http.Request) (interface{}, int) {
 		b, err := tlvValue(v)
@@ -160,20 +161,21 @@ func (lc *liveCamera) setupEndpoints(req []byte) error {
 	rand.Read(assrc[:])
 	audio := parseTLV(t.get(5))
 	s := &liveSession{
-		camera: lc.name,
-		id:     string(id),
-		conn:   conn,
-		aconn:  aconn,
-		peer:   &net.UDPAddr{IP: ip, Port: vport},
-		key:    key,
-		salt:   salt,
-		ssrc:   binary.BigEndian.Uint32(ssrc[:]) | 1,
-		apeer:  &net.UDPAddr{IP: ip, Port: int(addr.u16(4))},
-		akey:   audio.get(2),
-		asalt:  audio.get(3),
-		assrc:  binary.BigEndian.Uint32(assrc[:]) | 1,
-		talk:   lc.talk,
-		done:   make(chan struct{}),
+		camera:    lc.name,
+		id:        string(id),
+		conn:      conn,
+		aconn:     aconn,
+		peer:      &net.UDPAddr{IP: ip, Port: vport},
+		key:       key,
+		salt:      salt,
+		ssrc:      binary.BigEndian.Uint32(ssrc[:]) | 1,
+		apeer:     &net.UDPAddr{IP: ip, Port: int(addr.u16(4))},
+		akey:      audio.get(2),
+		asalt:     audio.get(3),
+		assrc:     binary.BigEndian.Uint32(assrc[:]) | 1,
+		talk:      lc.talk,
+		talkSound: lc.tsnd,
+		done:      make(chan struct{}),
 	}
 
 	version := byte(0)
@@ -275,13 +277,15 @@ type liveSession struct {
 	video, audio linkStats
 	quality      string
 	// talk plays the phone's microphone through the camera; nil without
-	// a talk path.
-	talk    Talker
-	paused  atomic.Bool
-	heard   atomic.Int64 // unix nanos of the last SRTCP from the controller
-	started time.Time
-	once    sync.Once
-	done    chan struct{}
+	// a talk path. talkSound gives silence while a talk session is open;
+	// nil plays the stream's sound throughout.
+	talk      Talker
+	talkSound TalkSound
+	paused    atomic.Bool
+	heard     atomic.Int64 // unix nanos of the last SRTCP from the controller
+	started   time.Time
+	once      sync.Once
+	done      chan struct{}
 }
 
 func (s *liveSession) stop(reason string) {
@@ -324,6 +328,18 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int, ap audioParams) string 
 	}
 	if sound != nil {
 		defer sound.close()
+	}
+	// While anyone talks through this camera, the stream's sound is faded
+	// out, and back in after. It keeps flowing throughout: swapping it for
+	// other audio, as first built, dropped the camera's sound for a moment
+	// at each change and brought it back at full level with a jump
+	// (12-01).
+	var ducked <-chan []int16
+	var duckedAt time.Time
+	if sound != nil && s.talkSound != nil {
+		ch, stop := s.talkSound(s.camera)
+		defer stop()
+		ducked = ch
 	}
 	with := ""
 	if sound != nil {
@@ -388,6 +404,8 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int, ap audioParams) string 
 					s.conn.WriteToUDP(enc, s.peer)
 				}
 			}
+		case <-ducked:
+			duckedAt = time.Now()
 		case b, open := <-records:
 			if !open {
 				return "the camera stream closed"
@@ -398,6 +416,7 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int, ap audioParams) string 
 			}
 			if rec.Kind == frames.KindAAC {
 				if sound != nil {
+					sound.muted = time.Since(duckedAt) <= talkSoundHold
 					if err := sound.aac(rec.Payload, !s.paused.Load()); err != nil {
 						log.Printf("homekit: %s: %v; video goes on without sound", s.camera, err)
 					}
