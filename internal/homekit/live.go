@@ -61,14 +61,15 @@ const (
 type liveCamera struct {
 	name  string
 	feed  Feed
+	talk  Talker
 	mu    sync.Mutex
 	setup map[string]*liveSession // by session id, set up or running
 	last  []byte                  // the latest SetupEndpoints answer
 }
 
 // attachLive wires the camera's stream management to its sessions.
-func attachLive(cam *accessory.Camera, name string, feed Feed) *liveCamera {
-	lc := &liveCamera{name: name, feed: feed, setup: map[string]*liveSession{}}
+func attachLive(cam *accessory.Camera, name string, feed Feed, talk Talker) *liveCamera {
+	lc := &liveCamera{name: name, feed: feed, talk: talk, setup: map[string]*liveSession{}}
 	sm := cam.StreamManagement1
 	sm.SetupEndpoints.SetValueRequestFunc = func(v interface{}, r *http.Request) (interface{}, int) {
 		b, err := tlvValue(v)
@@ -154,8 +155,10 @@ func (lc *liveCamera) setupEndpoints(req []byte) error {
 		conn.Close()
 		return err
 	}
-	var ssrc [4]byte
+	var ssrc, assrc [4]byte
 	rand.Read(ssrc[:])
+	rand.Read(assrc[:])
+	audio := parseTLV(t.get(5))
 	s := &liveSession{
 		camera: lc.name,
 		id:     string(id),
@@ -165,6 +168,11 @@ func (lc *liveCamera) setupEndpoints(req []byte) error {
 		key:    key,
 		salt:   salt,
 		ssrc:   binary.BigEndian.Uint32(ssrc[:]) | 1,
+		apeer:  &net.UDPAddr{IP: ip, Port: int(addr.u16(4))},
+		akey:   audio.get(2),
+		asalt:  audio.get(3),
+		assrc:  binary.BigEndian.Uint32(assrc[:]) | 1,
+		talk:   lc.talk,
 		done:   make(chan struct{}),
 	}
 
@@ -184,9 +192,7 @@ func (lc *liveCamera) setupEndpoints(req []byte) error {
 	w.add(4, t.get(4))
 	w.add(5, t.get(5))
 	w.add(6, le32(s.ssrc))
-	var assrc [4]byte
-	rand.Read(assrc[:])
-	w.add(7, assrc[:])
+	w.add(7, le32(s.assrc))
 
 	lc.mu.Lock()
 	if old := lc.setup[s.id]; old != nil {
@@ -227,7 +233,7 @@ func (lc *liveCamera) selectStream(req []byte) error {
 			mtu = defaultMTU
 		}
 		s.started = time.Now()
-		go lc.run(s, pt, mtu)
+		go lc.run(s, pt, mtu, parseAudioParams(t.get(3)))
 	case cmdEnd:
 		s.stop("the Home app ended it")
 	case cmdSuspend:
@@ -238,8 +244,11 @@ func (lc *liveCamera) selectStream(req []byte) error {
 	return nil
 }
 
-func (lc *liveCamera) run(s *liveSession, pt uint8, mtu int) {
-	reason := s.send(lc.feed, pt, mtu)
+func (lc *liveCamera) run(s *liveSession, pt uint8, mtu int, ap audioParams) {
+	reason := s.send(lc.feed, pt, mtu, ap)
+	if s.quality != "" {
+		log.Printf("homekit: %s: live view to %s: %s", s.camera, s.peer.IP, s.quality)
+	}
 	lc.mu.Lock()
 	if lc.setup[s.id] == s {
 		delete(lc.setup, s.id)
@@ -257,11 +266,22 @@ type liveSession struct {
 	peer      *net.UDPAddr
 	key, salt []byte
 	ssrc      uint32
-	paused    atomic.Bool
-	heard     atomic.Int64 // unix nanos of the last SRTCP from the controller
-	started   time.Time
-	once      sync.Once
-	done      chan struct{}
+	// The sound's own port, keys and SSRC, from the same setup.
+	apeer       *net.UDPAddr
+	akey, asalt []byte
+	assrc       uint32
+	// video and audio are what the phone reports on each; quality is the
+	// summary logged when the view ends.
+	video, audio linkStats
+	quality      string
+	// talk plays the phone's microphone through the camera; nil without
+	// a talk path.
+	talk    Talker
+	paused  atomic.Bool
+	heard   atomic.Int64 // unix nanos of the last SRTCP from the controller
+	started time.Time
+	once    sync.Once
+	done    chan struct{}
 }
 
 func (s *liveSession) stop(reason string) {
@@ -276,7 +296,7 @@ func (s *liveSession) stop(reason string) {
 }
 
 // send streams until the session ends, and says why it did.
-func (s *liveSession) send(feed Feed, pt uint8, mtu int) string {
+func (s *liveSession) send(feed Feed, pt uint8, mtu int, ap audioParams) string {
 	if feed == nil {
 		return "no video source"
 	}
@@ -295,8 +315,28 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int) string {
 		return err.Error()
 	}
 	s.heard.Store(time.Now().UnixNano())
-	log.Printf("homekit: %s: live view to %s", s.camera, s.peer.IP)
-	go s.listen(in)
+	var sound *audioOut
+	if ap.on && len(s.akey) == 16 && len(s.asalt) == 14 && s.apeer.Port != 0 {
+		if sound, err = newAudioOut(ap, s.aconn, s.apeer, s.akey, s.asalt, s.assrc); err != nil {
+			log.Printf("homekit: %s: no sound: %v", s.camera, err)
+			sound = nil
+		}
+	}
+	if sound != nil {
+		defer sound.close()
+	}
+	with := ""
+	if sound != nil {
+		with = ", with sound"
+	}
+	if ap.eld {
+		with = ", without sound: this Home app asked for AAC-ELD, as it remembers from when it added the cameras under v0.2.14; to get sound and the talk button, remove the bridge in the Home app and add it again"
+	}
+	log.Printf("homekit: %s: live view to %s%s", s.camera, s.peer.IP, with)
+	go readRTCP(s.conn, s.peer.IP, in, &s.video, s.ssrc, &s.heard)
+	if sound != nil {
+		go readAudio(s.aconn, s.peer.IP, s.akey, s.asalt, &s.audio, s.assrc, s.camera, s.talk)
+	}
 
 	var (
 		pay       codecs.H264Payloader
@@ -310,6 +350,18 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int) string {
 	)
 	report := time.NewTicker(senderReportEvery)
 	defer report.Stop()
+	defer func() {
+		s.quality = s.video.summary("video", packets, 90000)
+		if sound != nil {
+			s.quality += "; " + s.audio.summary("sound", sound.packets.Load(), audioRate)
+			if sound.restarts > 0 {
+				s.quality += fmt.Sprintf(", pacing restarted %d times", sound.restarts)
+			}
+			if sound.bad > 0 {
+				s.quality += fmt.Sprintf(", %d camera sound frames would not decode", sound.bad)
+			}
+		}
+	}()
 	for {
 		select {
 		case <-s.done:
@@ -318,7 +370,19 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int) string {
 			if time.Since(time.Unix(0, s.heard.Load())) > rtcpSilence {
 				return fmt.Sprintf("nothing heard from the Home app in %s", rtcpSilence)
 			}
-			sr := rtcp.SenderReport{SSRC: s.ssrc, NTPTime: ntpTime(time.Now()), RTPTime: ts, PacketCount: packets, OctetCount: octets}
+			now := ntpTime(time.Now())
+			if sound != nil {
+				sound.senderReport(now)
+			}
+			for _, l := range []struct {
+				name  string
+				stats *linkStats
+			}{{"video", &s.video}, {"sound", &s.audio}} {
+				if f := float64(l.stats.fraction.Swap(0)) / 256; f > lossWarn {
+					log.Printf("homekit: %s: the phone lost %.0f%% of the %s packets since its last report", s.camera, 100*f, l.name)
+				}
+			}
+			sr := rtcp.SenderReport{SSRC: s.ssrc, NTPTime: now, RTPTime: ts, PacketCount: packets, OctetCount: octets}
 			if raw, err := sr.Marshal(); err == nil {
 				if enc, err := out.EncryptRTCP(nil, raw, nil); err == nil {
 					s.conn.WriteToUDP(enc, s.peer)
@@ -329,7 +393,18 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int) string {
 				return "the camera stream closed"
 			}
 			rec, err := frames.ReadRecord(bytes.NewReader(b))
-			if err != nil || (rec.Kind != frames.KindKey && rec.Kind != frames.KindInter) {
+			if err != nil {
+				continue
+			}
+			if rec.Kind == frames.KindAAC {
+				if sound != nil {
+					if err := sound.aac(rec.Payload, !s.paused.Load()); err != nil {
+						log.Printf("homekit: %s: %v; video goes on without sound", s.camera, err)
+					}
+				}
+				continue
+			}
+			if rec.Kind != frames.KindKey && rec.Kind != frames.KindInter {
 				continue
 			}
 			if rec.Codec != frames.CodecH264 {
@@ -385,24 +460,6 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int) string {
 				packets++
 				octets += uint32(len(p))
 			}
-		}
-	}
-}
-
-// listen reads the controller's SRTCP: it is how a session that is still
-// wanted is told from one that is not.
-func (s *liveSession) listen(in *srtp.Context) {
-	b := make([]byte, 1500)
-	for {
-		n, from, err := s.conn.ReadFromUDP(b)
-		if err != nil {
-			return
-		}
-		if !from.IP.Equal(s.peer.IP) {
-			continue
-		}
-		if _, err := in.DecryptRTCP(nil, b[:n], nil); err == nil {
-			s.heard.Store(time.Now().UnixNano())
 		}
 	}
 }

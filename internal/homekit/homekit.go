@@ -30,6 +30,7 @@ import (
 
 	"github.com/brutella/hap"
 	"github.com/brutella/hap/accessory"
+	"github.com/brutella/hap/characteristic"
 	haplog "github.com/brutella/hap/log"
 	"github.com/brutella/hap/rtp"
 	"github.com/brutella/hap/service"
@@ -50,6 +51,9 @@ type Camera struct {
 	// connection, or a motion_topic. Only it gets a motion sensor, since
 	// one that can never trip says "no motion" when nobody knows.
 	Motion bool
+	// Doorbell is a camera that has reported a doorbell press: it gets a
+	// Doorbell service, which makes it a video doorbell in the Home app.
+	Doorbell bool
 }
 
 // Options are what Run needs.
@@ -66,6 +70,9 @@ type Options struct {
 	Snap func(ctx context.Context, camera, stream string) ([]byte, error)
 	// Feed is the camera's video for live view; nil offers stills only.
 	Feed Feed
+	// Talk opens a camera's speaker for the Home app's talk button; nil
+	// leaves the button out.
+	Talk Talker
 }
 
 // Bridge is a running HomeKit bridge.
@@ -79,6 +86,7 @@ type Bridge struct {
 	snapFor time.Duration
 	live    []*liveCamera
 	motion  map[string]*service.MotionSensor
+	bells   map[string]*service.Doorbell
 	alertMu sync.Mutex
 	alerts  map[string]map[string]bool // camera -> the alert kinds on now
 	// shown holds the cameras whose first still has gone out, logged once
@@ -126,7 +134,7 @@ func New(opts Options) (*Bridge, error) {
 		Firmware:     firmware(opts.Version),
 	})
 	bridge.Id = 1
-	b := &Bridge{opts: opts, pin: pin, setupID: sid, byAid: map[uint64]string{}, snapFor: snapAge, motion: map[string]*service.MotionSensor{}}
+	b := &Bridge{opts: opts, pin: pin, setupID: sid, byAid: map[uint64]string{}, snapFor: snapAge, motion: map[string]*service.MotionSensor{}, bells: map[string]*service.Doorbell{}}
 	var cams []*accessory.A
 	for _, c := range opts.Cameras {
 		model := c.Model
@@ -145,10 +153,31 @@ func New(opts Options) (*Bridge, error) {
 			return nil, err
 		}
 		b.byAid[cam.Id] = c.Name
-		b.live = append(b.live, attachLive(cam, c.Name, opts.Feed))
+		b.live = append(b.live, attachLive(cam, c.Name, opts.Feed, opts.Talk))
+		// The Home app shows its talk button only for a camera with a
+		// speaker service. Whether the camera has a speaker is known only
+		// once it is connected, after the bridge is built, so every camera
+		// has one, as the page's talk button is on every camera too; one
+		// with no speaker says so in the log when someone tries.
+		// The Microphone service is the camera's own sound, which goes to
+		// the phone; the Home app wants it beside the speaker before it
+		// shows the talk button (12-01: with the speaker alone, no button).
+		cam.AddS(service.NewMicrophone().S)
+		if opts.Talk != nil {
+			cam.AddS(service.NewSpeaker().S)
+		}
 		// On the camera accessory itself, so the Home app ties the
 		// sensor to the camera: its motion notifications carry the
 		// camera's picture.
+		if c.Doorbell {
+			// Primary, so the Home app takes the accessory for a video
+			// doorbell rather than a camera with a switch on it: with
+			// the service alone, a press notified nothing (12-01).
+			db := service.NewDoorbell()
+			db.S.Primary = true
+			cam.AddS(db.S)
+			b.bells[c.Name] = db
+		}
 		if c.Motion {
 			ms := service.NewMotionSensor()
 			cam.AddS(ms.S)
@@ -178,6 +207,9 @@ func New(opts Options) (*Bridge, error) {
 // so motion alone would leave their sensor dark. A camera the bridge does
 // not hold is ignored.
 func (b *Bridge) Alert(camera, kind string, on bool) {
+	if db := b.bells[camera]; db != nil && kind == "visitor" && on {
+		db.ProgrammableSwitchEvent.SetValue(characteristic.ProgrammableSwitchEventSinglePress)
+	}
 	ms := b.motion[camera]
 	if ms == nil {
 		return
@@ -196,6 +228,16 @@ func (b *Bridge) Alert(camera, kind string, on bool) {
 		delete(b.alerts[camera], kind)
 	}
 	ms.MotionDetected.SetValue(len(b.alerts[camera]) > 0)
+}
+
+// holds reports whether camera is on the bridge.
+func (b *Bridge) holds(camera string) bool {
+	for _, c := range b.opts.Cameras {
+		if c.Name == camera {
+			return true
+		}
+	}
+	return false
 }
 
 // Pin is the setup code, as the Home app shows it: 123-45-678.
@@ -227,16 +269,20 @@ func (b *Bridge) Run(ctx context.Context) error {
 }
 
 // describeStreams fills in what the camera can stream, which the Home app
-// reads before it shows the camera at all: H.264, SRTP with AES-128. Audio
-// is listed because the Home app wants the characteristic filled; no audio
-// is sent.
+// reads before it shows the camera at all: H.264, 16 kHz Opus, SRTP with
+// AES-128.
 func describeStreams(cam *accessory.Camera) error {
 	sm := cam.StreamManagement1
 	video, err := tlv8.Marshal(rtp.DefaultVideoStreamConfiguration())
 	if err != nil {
 		return err
 	}
-	audio, err := tlv8.Marshal(rtp.DefaultAudioStreamConfiguration())
+	// One offer, 16 kHz mono Opus: the cameras' own rate, so their sound
+	// needs no resampling (see audio.go).
+	audio, err := tlv8.Marshal(rtp.AudioStreamConfiguration{Codecs: []rtp.AudioCodecConfiguration{{
+		Type:       rtp.AudioCodecType_Opus,
+		Parameters: rtp.AudioCodecParameters{Channels: 1, Bitrate: rtp.AudioCodecBitrateVariable, Samplerate: rtp.AudioCodecSampleRate16Khz},
+	}}})
 	if err != nil {
 		return err
 	}

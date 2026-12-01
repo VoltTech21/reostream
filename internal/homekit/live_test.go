@@ -154,14 +154,14 @@ func TestLiveViewSkipsAnH265Stream(t *testing.T) {
 	}
 
 	s, ctrl := session(t)
-	go s.send(feedOf(h265, h264), 99, 1378)
+	go s.send(feedOf(h265, h264), 99, 1378, audioParams{})
 	ctrl.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, _, err := ctrl.ReadFromUDP(make([]byte, 2000)); err != nil {
 		t.Fatalf("nothing sent from the H.264 stream after an H.265 one: %v", err)
 	}
 
 	s2, _ := session(t)
-	if why := s2.send(feedOf(h265, h265), 99, 1378); !strings.Contains(why, "H.265") {
+	if why := s2.send(feedOf(h265, h265), 99, 1378, audioParams{}); !strings.Contains(why, "H.265") {
 		t.Fatalf("ended with %q", why)
 	}
 }

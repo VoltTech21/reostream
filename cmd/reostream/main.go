@@ -419,6 +419,11 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		Subscribe: func(camera, st string) (<-chan []byte, func(), bool) {
 			return framesSrv.Subscribe(rtsp.Path(camera, st))
 		},
+		// The Home app's talk button, through the RTSP back channel's
+		// own path to the camera's speaker.
+		Talk: func(ctx context.Context, camera string) (homekit.TalkSession, error) {
+			return cameraTalker{name: camera, sup: sup}.Open(ctx)
+		},
 	}
 	if ctl != nil {
 		hkOpts.Snap = ctl.Snap

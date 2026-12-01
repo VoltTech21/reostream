@@ -578,10 +578,18 @@ the home with sees the cameras too.
 
 Each camera has:
 
-- live video from its sub stream (its main stream if it runs no sub), passed through
-  as the camera sends it. The Home app asks for a size and bitrate; the sub stream goes
-  as it is, which is what a phone screen needs.
+- live video and sound from its sub stream (its main stream if it runs no sub). The
+  video is passed through as the camera sends it: the Home app asks for a size and
+  bitrate, and the sub stream goes as it is, which is what a phone screen needs. The
+  sound is turned into Opus, which HomeKit needs, inside reostream.
 - the tile's picture, the camera's own snapshot.
+- a doorbell, for a Reolink doorbell: a press rings in the Home app, with a notification
+  carrying the camera's picture and a chime on HomePods. Nothing says which cameras are
+  doorbells until one is pressed, so the first press makes it one, and the log asks you
+  to remove the bridge in the Home app and add it again; every press after that rings.
+- talk: hold the microphone button in the Home app's full-screen view, and your voice
+  comes out of the camera's speaker, as with the page's Talk button. A camera without a
+  speaker still shows the button, and the log says it has none when you try.
 - a motion sensor, on while the camera reports motion or any object (person, vehicle,
   animal). It is on the camera itself, so the Home app's motion notifications carry the
   camera's picture: turn them on in the camera's settings in the Home app. A camera on its
@@ -599,8 +607,10 @@ Limits:
   main stream instead, when that one is H.264. With both H.265, live view ends at once,
   with the reason in the log; set its sub stream to H.264 in the camera's Encoding
   settings.
-- **No sound** in live view yet. HomeKit takes Opus or AAC-ELD, and the cameras send
-  AAC-LC.
+- **Sound and talk** need the bridge added after v0.2.14. A Home app that added the
+  cameras under v0.2.14 keeps the setup it saw then: no talk button, and it asks for a kind
+  of sound reostream does not make, which the log says. Remove the bridge in the Home app
+  and add it again (Settings > HomeKit shows the code).
 - **No recording** to iCloud (HomeKit Secure Video).
 - **Battery cameras are left out,** so the Home app never wakes them.
 - **Cameras behind an NVR or Home Hub** have video and pictures, but no motion sensor

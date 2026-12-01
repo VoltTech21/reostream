@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/VoltTech21/reostream/internal/config"
 )
@@ -119,5 +120,52 @@ func TestReportsMotion(t *testing.T) {
 		if got := reportsMotion(tc.c); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.c.Name, got, tc.want)
 		}
+	}
+}
+
+// A camera's first doorbell press makes it a doorbell: the bridge is built
+// again with a Doorbell service on it, and that is kept for the next start
+// and through a reset.
+func TestAFirstDoorbellPressMakesADoorbell(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(ManagerOptions{Dir: dir})
+	defer m.Stop()
+	cfg := &config.Config{
+		HomeKit: &config.HomeKitConfig{Port: freePort(t)},
+		Cameras: []config.Camera{{Name: "door", Streams: []string{"sub"}}, {Name: "yard", Streams: []string{"sub"}}},
+	}
+	if err := m.Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if b := m.bridge; b.bells["door"] != nil {
+		t.Fatal("a doorbell before any press")
+	}
+	m.Alert("door", "visitor", true)
+	m.Alert("garden", "visitor", true) // not on the bridge: ignored
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.mu.Lock()
+		b := m.bridge
+		m.mu.Unlock()
+		if b != nil && b.bells["door"] != nil {
+			if b.bells["yard"] != nil {
+				t.Fatal("the other camera became a doorbell too")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the bridge was not built again with a doorbell")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m.Alert("door", "visitor", true) // rung, not learned again
+	if got := loadDoorbells(dir); !got["door"] || got["garden"] {
+		t.Fatalf("doorbells kept: %v", got)
+	}
+	if err := m.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if !loadDoorbells(dir)["door"] {
+		t.Fatal("a reset forgot the doorbell")
 	}
 }

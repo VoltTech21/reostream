@@ -1,12 +1,14 @@
 module github.com/VoltTech21/reostream
 
-go 1.26.0
+go 1.26.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/arabian9ts/aac-go v0.1.0
 	github.com/bluenviron/gortsplib/v5 v5.6.5
 	github.com/bluenviron/mediacommon/v2 v2.9.4
 	github.com/brutella/hap v0.0.35
+	github.com/darui3018823/opus v1.9.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/rtcp v1.2.17
 	github.com/pion/rtp v1.10.5

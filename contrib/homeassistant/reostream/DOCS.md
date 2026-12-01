@@ -59,11 +59,11 @@ Animal sensors; a battery camera gets Motion and its Battery level.
 
 ## Apple Home (HomeKit)
 
-reostream can put the cameras in Apple's Home app as one bridge, with live video, the
-camera's picture and a motion sensor. Turn it on under **Settings > HomeKit** on reostream's
-page and scan the QR code it shows from the Home app (**+**, **Add Accessory**). The add-on
-already uses host networking, which HomeKit needs to be found. No sound yet. This is
-reostream's own bridge, separate from Home Assistant's HomeKit Bridge integration; a camera
+reostream can put the cameras in Apple's Home app as one bridge, with live video and
+sound, talk, the camera's picture and a motion sensor. Turn it on under **Settings > HomeKit** on
+reostream's page and scan the QR code it shows from the Home app (**+**, **Add
+Accessory**). The add-on already uses host networking, which HomeKit needs to be found.
+This is reostream's own bridge, separate from Home Assistant's HomeKit Bridge integration; a camera
 in both shows up twice in the Home app.
 
 ## Talking through a camera

@@ -23,6 +23,9 @@ type ManagerOptions struct {
 	// Subscribe reads one camera stream's access units in process, as
 	// Feed does for a camera; nil offers stills only.
 	Subscribe func(camera, stream string) (records <-chan []byte, cancel func(), ok bool)
+	// Talk opens a camera's speaker; nil leaves the Home app's talk
+	// button out.
+	Talk Talker
 }
 
 // Manager runs the bridge the config asks for, and builds it again when
@@ -34,11 +37,15 @@ type Manager struct {
 	// op runs one Apply, Reset or Stop at a time, through the wait for the
 	// old bridge to let go of its port; mu guards the fields for the
 	// moments they are read or set.
-	op      sync.Mutex
-	mu      sync.Mutex
-	key     string
-	cfg     *config.Config
-	bridge  *Bridge
+	op     sync.Mutex
+	mu     sync.Mutex
+	key    string
+	cfg    *config.Config
+	bridge *Bridge
+	// bells are the cameras that have reported a doorbell press, kept in
+	// Dir as doorbells.json: nothing in the config or the camera's login
+	// says which cameras are doorbells.
+	bells   map[string]bool
 	cancel  context.CancelFunc
 	done    chan struct{}
 	lastErr string
@@ -127,6 +134,9 @@ func liveStreams(c config.Camera) []string {
 func (m *Manager) start() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.bells == nil {
+		m.bells = loadDoorbells(m.opts.Dir)
+	}
 	hk := m.cfg.HomeKit
 	streams := map[string][]string{}
 	var cams []Camera
@@ -134,12 +144,12 @@ func (m *Manager) start() error {
 		if c.Sleeps() {
 			continue
 		}
-		cams = append(cams, Camera{Name: c.Name, Motion: reportsMotion(c)})
+		cams = append(cams, Camera{Name: c.Name, Motion: reportsMotion(c), Doorbell: m.bells[c.Name]})
 		streams[c.Name] = liveStreams(c)
 	}
 	opts := Options{
 		Dir: m.opts.Dir, Name: hk.Name, Port: hk.Port, Pin: hk.Pin,
-		Version: m.opts.Version, Cameras: cams, Snap: m.opts.Snap,
+		Version: m.opts.Version, Cameras: cams, Snap: m.opts.Snap, Talk: m.opts.Talk,
 	}
 	if sub := m.opts.Subscribe; sub != nil {
 		opts.Feed = func(camera string, choice int) (<-chan []byte, func(), bool) {
@@ -196,13 +206,74 @@ func (m *Manager) Stop() {
 	m.mu.Unlock()
 }
 
-// Alert passes a camera alert to the running bridge's motion sensors.
+// Alert passes a camera alert to the running bridge's motion sensors and
+// doorbells. A camera's first doorbell press makes it a doorbell: the
+// bridge is built again with the Doorbell service on it, and that press is
+// not rung, since the Home app learns of the new service only when the
+// bridge is added again.
 func (m *Manager) Alert(camera, kind string, on bool) {
 	m.mu.Lock()
 	b := m.bridge
+	learn := false
+	if b != nil && kind == "visitor" && on && !m.bells[camera] && b.holds(camera) {
+		if m.bells == nil {
+			m.bells = map[string]bool{}
+		}
+		m.bells[camera] = true
+		saveDoorbells(m.opts.Dir, m.bells)
+		learn = true
+	}
 	m.mu.Unlock()
+	if learn {
+		log.Printf("homekit: %s: a doorbell press; it is a doorbell in HomeKit from now on. To see it as one, remove the bridge in the Home app and add it again", camera)
+		go m.rebuild()
+		return
+	}
 	if b != nil {
 		b.Alert(camera, kind, on)
+	}
+}
+
+// rebuild builds the running bridge again with the same config.
+func (m *Manager) rebuild() {
+	m.op.Lock()
+	defer m.op.Unlock()
+	m.mu.Lock()
+	on := m.cfg != nil && m.cfg.HomeKit != nil
+	m.mu.Unlock()
+	if !on {
+		return
+	}
+	m.stop()
+	if err := m.start(); err != nil {
+		log.Printf("homekit: %v", err)
+	}
+}
+
+func loadDoorbells(dir string) map[string]bool {
+	out := map[string]bool{}
+	b, err := os.ReadFile(filepath.Join(dir, "doorbells.json"))
+	if err != nil {
+		return out
+	}
+	var names []string
+	if json.Unmarshal(b, &names) == nil {
+		for _, n := range names {
+			out[n] = true
+		}
+	}
+	return out
+}
+
+func saveDoorbells(dir string, bells map[string]bool) {
+	var names []string
+	for n := range bells {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	b, _ := json.Marshal(names)
+	if err := os.WriteFile(filepath.Join(dir, "doorbells.json"), b, 0o600); err != nil {
+		log.Printf("homekit: %v", err)
 	}
 }
 
@@ -227,7 +298,7 @@ func (m *Manager) Status() Status {
 // keptOnReset are the files a reset leaves: the code a person may have
 // written down, the setup id beside it, and the accessory ids, so rooms
 // set up again find the same cameras in the same places.
-var keptOnReset = map[string]bool{"setup-code": true, "setup-id": true, "accessory-ids.json": true}
+var keptOnReset = map[string]bool{"setup-code": true, "setup-id": true, "accessory-ids.json": true, "doorbells.json": true}
 
 // Reset forgets every pairing and the bridge's identity, so the Home app
 // sees a new accessory and can add it again. The old one stays in the Home

@@ -3,6 +3,23 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.15
+
+Apple Home (HomeKit) gets the camera's sound and the talk button, and Reolink doorbells ring
+in the Home app. If you added the bridge under 0.2.14, remove it in the Home app and add it
+again to get sound and talk.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.15>
+
+## 0.2.14
+
+The cameras can show in Apple's Home app, with live video, pictures and motion sensors:
+turn it on under Settings > HomeKit. A camera that allows one connection runs all its
+streams over it. Talk can be saved to Recordings. Behind an NVR, a dual-lens camera's
+`zoom_sub` asks for the second lens's Fluent stream.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.14>
+
 ## 0.2.13
 
 Battery cameras report person, vehicle and animal from the clip they save to their card,
