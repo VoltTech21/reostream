@@ -30,7 +30,9 @@ a `<userVer>1</userVer>` alongside.
 
 The encryption-offset field is structured: `[channel, stream, counter, handle]`
 little-endian, where the counter increments once per outbound request and the stream id
-is 0 main, 1 sub, 4 extern.
+is 0 main, 1 sub, 4 extern. A recorder also serves `mobileStream`, the Reolink app's Fluent
+view of a dual-lens camera's second lens beside `externStream` for Clear (an RLN36, #31); its
+handle there was `2<<8 | channel`, so 2 is taken as its stream id.
 
 ## Media framing
 
@@ -84,7 +86,11 @@ from the Reolink UI, and it works: 896x512 H.264 on a camera whose main stream i
 settable.
 
 **One connection per stream, not per camera.** Main, sub and extern can be streamed
-simultaneously.
+simultaneously. A camera also serves several previews on one connection the way a
+recorder does (below): an FE-P fisheye sent main at 25 fps and sub at 15 fps side by side
+on one connection, and a second camera main and sub at 20 fps each (2026-11-30), each
+with its own keyframes and no message crossing over. A D800 V2 on firmware 3.1 allows only
+one connection and resets every other at negotiation (#44), so its streams have to share.
 
 **A recorder streams many channels on one connection.** Each preview request is
 answered by media messages carrying the request's own encryption offset, channel,

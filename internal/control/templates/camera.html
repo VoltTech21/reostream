@@ -349,6 +349,15 @@
 </select>
 </div>
 </form>
+<form class="setting autosave" method="post" action="{{base}}/cameras/{{.Camera.Name}}/talkrecord">
+<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="talk-record">Save talk to Recordings</label>{{template "info" "While you hold to talk on this page, and for 5 seconds after, reostream saves the camera's sub stream, picture and sound, to its Recordings. It starts at the stream's next keyframe, so the first second or two can be missed. The camera's microphone hears its own speaker, so both sides are in the clip. It records a conversation, so check that's allowed where the camera is."}}</p>
+<div class="control">
+<select id="talk-record" name="on">
+<option value="0"{{if not .Camera.RecordTalk}} selected{{end}}>Off</option>
+<option value="1"{{if .Camera.RecordTalk}} selected{{end}}>On</option>
+</select>
+</div>
+</form>
 </section>
 {{end}}
 {{$volume := and .Siren.Have (not (.Shows "Speaker"))}}

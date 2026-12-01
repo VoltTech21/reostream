@@ -33,6 +33,9 @@
   }
   function url(c, download) {
     if (c.dataset.saved) return base.replace(/\/clip$/, '/saved') + '?f=' + encodeURIComponent(c.dataset.saved) + (download ? '&download=1' : '');
+    // A talk recording is MPEG-TS on disk, so it plays through mpegts.js
+    // like a clip off the card, from its own file (talkrec.go).
+    if (c.dataset.talk) return base.replace(/\/clip$/, '/talk') + '?f=' + encodeURIComponent(c.dataset.talk) + (download ? '&download=1' : '');
     return base + '?start=' + c.dataset.start + '&end=' + c.dataset.end + '&stream=' + stream +
       '&audio=' + c.dataset.audio + (download ? '&download=1' : '');
   }

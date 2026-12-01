@@ -24,6 +24,11 @@ type Options struct {
 	// instead of TCP port 9000.
 	UID string
 
+	// OneConnection tells a Pool to share one connection between all the
+	// streams it opens for this camera, as it does for a recorder's, though
+	// the camera answers as a camera. Dial itself ignores it.
+	OneConnection bool
+
 	// IdleTimeout bounds how long a read may wait for the camera to send
 	// anything before Conn gives up on it. Zero means DefaultIdleTimeout.
 	IdleTimeout time.Duration

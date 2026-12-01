@@ -344,7 +344,7 @@ func (s *Server) camHeadFor(ctx context.Context, cam Camera, tab, cat string) ca
 	h.WiFi = id.WiFi
 	h.Battery, h.HasBattery, h.Charging = id.Battery, id.HasBattery, id.Charging
 	h.DeviceName = id.DeviceName
-	h.HasClips = h.HasSD || s.hasSavedClips(cam.Name)
+	h.HasClips = h.HasSD || s.hasSavedClips(cam.Name) || len(talkClips(s.opts.ConfigPath, cam.Name)) > 0
 	for _, g := range settingsCats(id.Support) {
 		ng := camNavGroup{Title: g.group}
 		for _, it := range g.items {

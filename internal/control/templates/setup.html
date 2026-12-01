@@ -53,6 +53,7 @@ reach. reostream connects and tells you what it is before anything is saved.</p>
 <input type="hidden" name="username" id="add-username">
 <input type="hidden" name="password" id="add-password">
 <input type="hidden" name="name" id="add-name">
+<input type="hidden" name="one_connection" id="add-one-connection" value="0">
 <div id="streams" class="card"></div>
 <button type="submit">Add</button>
 </form>
@@ -266,6 +267,7 @@ function renderProbe(found) {
     list.appendChild(label);
   });
   carryCredentials();
+  document.getElementById('add-one-connection').value = found.one_connection ? '1' : '0';
   add.hidden = false;
 }
 

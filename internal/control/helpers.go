@@ -85,3 +85,7 @@ func stateLabel(state string) string {
 	}
 	return state
 }
+
+// Version is buildVersion for other parts of the daemon (HomeKit's
+// firmware field).
+func Version() string { return buildVersion() }

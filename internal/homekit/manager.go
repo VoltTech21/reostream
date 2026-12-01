@@ -1,0 +1,278 @@
+package homekit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/VoltTech21/reostream/internal/config"
+)
+
+// ManagerOptions are what the bridge needs beyond the config.
+type ManagerOptions struct {
+	Dir     string
+	Version string
+	Snap    func(ctx context.Context, camera, stream string) ([]byte, error)
+	// Subscribe reads one camera stream's access units in process, as
+	// Feed does for a camera; nil offers stills only.
+	Subscribe func(camera, stream string) (records <-chan []byte, cancel func(), ok bool)
+}
+
+// Manager runs the bridge the config asks for, and builds it again when
+// the [homekit] section or the cameras it holds change, so the page's
+// changes apply without a restart.
+type Manager struct {
+	opts ManagerOptions
+
+	// op runs one Apply, Reset or Stop at a time, through the wait for the
+	// old bridge to let go of its port; mu guards the fields for the
+	// moments they are read or set.
+	op      sync.Mutex
+	mu      sync.Mutex
+	key     string
+	cfg     *config.Config
+	bridge  *Bridge
+	cancel  context.CancelFunc
+	done    chan struct{}
+	lastErr string
+}
+
+func NewManager(opts ManagerOptions) *Manager { return &Manager{opts: opts} }
+
+// Status is what the page shows.
+type Status struct {
+	On       bool
+	Name     string
+	Port     int
+	Code     string // 123-45-678
+	SetupURI string // what the QR code holds
+	Paired   bool
+	Cameras  []string
+	Err      string
+}
+
+// Apply follows cfg: starts, rebuilds or stops the bridge. It returns
+// once the old bridge has let go of its port.
+func (m *Manager) Apply(cfg *config.Config) error {
+	key := managerKey(cfg)
+	m.op.Lock()
+	defer m.op.Unlock()
+	m.mu.Lock()
+	same := key == m.key && (key == "" || m.bridge != nil)
+	m.mu.Unlock()
+	if same {
+		return nil
+	}
+	m.stop()
+	m.mu.Lock()
+	m.key, m.cfg = key, cfg
+	m.mu.Unlock()
+	if key == "" {
+		return nil
+	}
+	return m.start()
+}
+
+// managerKey is everything the bridge is built from; "" is off.
+func managerKey(cfg *config.Config) string {
+	if cfg == nil || cfg.HomeKit == nil {
+		return ""
+	}
+	type cam struct {
+		Name, Stream string
+		Motion       bool
+	}
+	var cams []cam
+	for _, c := range cfg.Cameras {
+		if !c.Sleeps() {
+			cams = append(cams, cam{c.Name, strings.Join(liveStreams(c), ","), reportsMotion(c)})
+		}
+	}
+	b, _ := json.Marshal(struct {
+		HK   config.HomeKitConfig
+		Cams []cam
+	}{*cfg.HomeKit, cams})
+	return string(b)
+}
+
+// reportsMotion is a camera whose motion reaches the alert relay: one on its
+// own connection, which has an alert connection, or one with a
+// motion_topic. A camera behind an NVR or Home Hub has no alert connection.
+func reportsMotion(c config.Camera) bool {
+	return c.Channel == 0 || c.MotionTopic != ""
+}
+
+// liveStreams are the streams a camera's live view may send, in order: its
+// sub stream when it runs one, which is what a phone screen needs and far
+// lighter on Wi-Fi, then its main stream, for a camera with no sub stream
+// or an H.265 one.
+func liveStreams(c config.Camera) []string {
+	var out []string
+	for _, st := range []string{"sub", "main"} {
+		if slices.Contains(c.Streams, st) {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// start builds and runs the bridge for m.cfg. Called with m.op held.
+func (m *Manager) start() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	hk := m.cfg.HomeKit
+	streams := map[string][]string{}
+	var cams []Camera
+	for _, c := range m.cfg.Cameras {
+		if c.Sleeps() {
+			continue
+		}
+		cams = append(cams, Camera{Name: c.Name, Motion: reportsMotion(c)})
+		streams[c.Name] = liveStreams(c)
+	}
+	opts := Options{
+		Dir: m.opts.Dir, Name: hk.Name, Port: hk.Port, Pin: hk.Pin,
+		Version: m.opts.Version, Cameras: cams, Snap: m.opts.Snap,
+	}
+	if sub := m.opts.Subscribe; sub != nil {
+		opts.Feed = func(camera string, choice int) (<-chan []byte, func(), bool) {
+			sts := streams[camera]
+			if choice >= len(sts) {
+				return nil, nil, false
+			}
+			return sub(camera, sts[choice])
+		}
+	}
+	b, err := New(opts)
+	if err != nil {
+		m.lastErr = err.Error()
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m.bridge, m.cancel, m.done, m.lastErr = b, cancel, done, ""
+	go func() {
+		defer close(done)
+		if err := b.Run(ctx); err != nil {
+			log.Printf("homekit: %v", err)
+			m.mu.Lock()
+			if m.bridge == b {
+				m.lastErr = err.Error()
+			}
+			m.mu.Unlock()
+		}
+	}()
+	return nil
+}
+
+// stop ends the running bridge and waits for it to let go of its port.
+// Called with m.op held.
+func (m *Manager) stop() {
+	m.mu.Lock()
+	cancel, done := m.cancel, m.done
+	m.bridge, m.cancel, m.done = nil, nil, nil
+	m.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	<-done
+}
+
+// Stop stops the bridge, when reostream exits.
+func (m *Manager) Stop() {
+	m.op.Lock()
+	defer m.op.Unlock()
+	m.stop()
+	m.mu.Lock()
+	m.key = ""
+	m.mu.Unlock()
+}
+
+// Alert passes a camera alert to the running bridge's motion sensors.
+func (m *Manager) Alert(camera, kind string, on bool) {
+	m.mu.Lock()
+	b := m.bridge
+	m.mu.Unlock()
+	if b != nil {
+		b.Alert(camera, kind, on)
+	}
+}
+
+// Status reports the bridge as it runs now.
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := Status{Err: m.lastErr}
+	b := m.bridge
+	if b == nil {
+		return st
+	}
+	st.On = true
+	st.Name, st.Port = b.opts.Name, b.opts.Port
+	st.Code, st.SetupURI, st.Paired = b.Pin(), b.SetupURI(), b.Paired()
+	for _, c := range b.opts.Cameras {
+		st.Cameras = append(st.Cameras, c.Name)
+	}
+	return st
+}
+
+// keptOnReset are the files a reset leaves: the code a person may have
+// written down, the setup id beside it, and the accessory ids, so rooms
+// set up again find the same cameras in the same places.
+var keptOnReset = map[string]bool{"setup-code": true, "setup-id": true, "accessory-ids.json": true}
+
+// Reset forgets every pairing and the bridge's identity, so the Home app
+// sees a new accessory and can add it again. The old one stays in the Home
+// app, not responding, until it is removed there.
+func (m *Manager) Reset() error {
+	m.op.Lock()
+	defer m.op.Unlock()
+	m.mu.Lock()
+	off := m.cfg == nil || m.cfg.HomeKit == nil
+	m.mu.Unlock()
+	if off {
+		return errors.New("HomeKit is off")
+	}
+	m.stop()
+	entries, err := os.ReadDir(m.opts.Dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() || keptOnReset[e.Name()] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(m.opts.Dir, e.Name())); err != nil {
+			return fmt.Errorf("homekit: reset: %w", err)
+		}
+	}
+	log.Printf("homekit: pairings and identity reset; remove the old bridge from the Home app and add it again")
+	return m.start()
+}
+
+// setupURI is the X-HM:// payload a Home app scans: version 0, category
+// bridge (2), reachable over IP (flag 2) and the setup code, in base 36,
+// then the setup id that the bridge's mDNS "sh" record hashes.
+func setupURI(code, setupID string) string {
+	var n uint64
+	for _, r := range code {
+		n = n*10 + uint64(r-'0')
+	}
+	const categoryBridge, flagIP = 2, 2
+	n |= flagIP<<27 | categoryBridge<<31
+	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	var b [9]byte
+	for i := 8; i >= 0; i-- {
+		b[i] = digits[n%36]
+		n /= 36
+	}
+	return "X-HM://" + string(b[:]) + strings.ToUpper(setupID)
+}

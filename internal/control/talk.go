@@ -60,6 +60,11 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 	}
 	defer sess.Close()
 	sess.SetGain(cam.TalkGainDB)
+	if cam.RecordTalk {
+		// Started once the camera has taken the session, so a refused talk
+		// saves nothing; Stop runs its tail after the button is let go.
+		defer s.startTalkRecording(cam).Stop()
+	}
 	say("talking, release to stop")
 
 	for {

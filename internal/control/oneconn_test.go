@@ -74,6 +74,16 @@ func TestRetryMainAloneOnAOneConnectionCamera(t *testing.T) {
 		}
 		return baichuan.StreamInfo{}, reset
 	}
+	oldShared := sharedStreamInfo
+	defer func() { sharedStreamInfo = oldShared }()
+	// This camera sends nothing but main even on one connection.
+	sharedStreamInfo = func(ctx context.Context, addr string, opts baichuan.Options, kinds []string) (map[string]baichuan.StreamInfo, map[string]error) {
+		errs := map[string]error{}
+		for _, k := range kinds {
+			errs[k] = reset
+		}
+		return map[string]baichuan.StreamInfo{}, errs
+	}
 	var closed atomic.Bool
 	rep := CameraReport{Streams: []StreamReport{
 		streamReport("main", baichuan.StreamInfo{}, reset),
@@ -97,5 +107,56 @@ func TestRetryMainAloneOnAOneConnectionCamera(t *testing.T) {
 	writeProbeJSON(rec, rep)
 	if got := rec.Body.String(); !strings.Contains(got, `"name":"main"`) || strings.Contains(got, `"name":"sub"`) || !strings.Contains(got, "one connection at a time") {
 		t.Fatalf("probe JSON = %s, want main alone with the note", got)
+	}
+}
+
+// #44: on its one connection the camera sends sub beside main, so both are
+// offered and the camera is added with one_connection; extern, which
+// sends nothing there, is still held back.
+func TestAOneConnectionCameraOffersWhatItsConnectionCarries(t *testing.T) {
+	reset := errors.New("connection reset by peer")
+	old, oldShared := streamInfo, sharedStreamInfo
+	defer func() { streamInfo, sharedStreamInfo = old, oldShared }()
+	streamInfo = func(ctx context.Context, addr string, opts baichuan.Options, kind string) (baichuan.StreamInfo, error) {
+		if kind == streamKinds["main"] {
+			return baichuan.StreamInfo{Codec: "h264", Width: 3840, Height: 2160}, nil
+		}
+		return baichuan.StreamInfo{}, reset
+	}
+	var asked []string
+	sharedStreamInfo = func(ctx context.Context, addr string, opts baichuan.Options, kinds []string) (map[string]baichuan.StreamInfo, map[string]error) {
+		asked = kinds
+		return map[string]baichuan.StreamInfo{
+				streamKinds["main"]: {Codec: "h264", Width: 3840, Height: 2160},
+				streamKinds["sub"]:  {Codec: "h264", Width: 640, Height: 360},
+			}, map[string]error{
+				streamKinds["extern"]: errors.New("baichuan: externStream: no media arrived"),
+			}
+	}
+	rep := CameraReport{Streams: []StreamReport{
+		streamReport("main", baichuan.StreamInfo{}, reset),
+		streamReport("sub", baichuan.StreamInfo{}, reset),
+		streamReport("extern", baichuan.StreamInfo{}, reset),
+	}}
+	if !retryMainAlone(context.Background(), closeFunc(func() {}), "192.0.2.9:9000", baichuan.Options{}, &rep) {
+		t.Fatal("main did not answer")
+	}
+	if len(asked) != 3 || asked[0] != streamKinds["main"] {
+		t.Fatalf("asked the shared connection for %v, want main, sub and extern together", asked)
+	}
+	if !rep.OneConnection || !rep.SharedStreams {
+		t.Fatalf("OneConnection %v, SharedStreams %v", rep.OneConnection, rep.SharedStreams)
+	}
+	if sub := rep.Streams[1]; sub.Undetermined || sub.Width != 640 {
+		t.Fatalf("sub = %+v, want it offered at 640x360", sub)
+	}
+	if ext := rep.Streams[2]; !ext.Undetermined {
+		t.Fatalf("extern = %+v, want it held back", ext)
+	}
+	rec := httptest.NewRecorder()
+	writeProbeJSON(rec, rep)
+	got := rec.Body.String()
+	if !strings.Contains(got, `"name":"sub"`) || !strings.Contains(got, `"one_connection":true`) || !strings.Contains(got, "share that one connection") {
+		t.Fatalf("probe JSON = %s, want main and sub, one_connection and the note", got)
 	}
 }

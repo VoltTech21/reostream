@@ -153,7 +153,7 @@ type Supervisor struct {
 	// sinkFor is kept from AttachSinks, not merely applied once: Reload
 	// builds sinks for cameras added after Run, and this is its only way to
 	// reach the output that wants them.
-	sinkFor func(camera, stream string) stream.FrameSink
+	sinkFor func(camera, stream string, rtsp bool) stream.FrameSink
 
 	// presenceFor gives a battery camera's on-demand main stream its sink:
 	// the presence stream, which a recorder reads without waking the
@@ -293,8 +293,9 @@ func newEntry(cam config.Camera, st string) *entry {
 			UID:      cam.UID,
 			Sleeps:   cam.Sleeps(),
 
-			HoldPicture: cam.HoldPicture,
-			Rotate:      cam.Rotate,
+			HoldPicture:   cam.HoldPicture,
+			Rotate:        cam.Rotate,
+			OneConnection: cam.OneConnection,
 		},
 		h:          h,
 		stat:       StreamStat{Camera: cam.Name, Stream: st, OnDemand: onDemand},
@@ -325,17 +326,18 @@ func (s *Supervisor) CameraConfig(name string) (stream.Config, bool) {
 	return stream.Config{}, false
 }
 
-// AttachSinks gives every stream named in a camera's rtsp list a frame sink,
-// built by sinkFor.
+// AttachSinks gives every always-on stream a frame sink, built by sinkFor,
+// which is told whether the camera's rtsp list names the stream. In-process
+// readers (the frames feed, HomeKit live view) want every stream; RTSP only
+// the named ones, and that choice is the factory's.
 //
 // It takes a factory rather than an RTSP server so this package does not
 // depend on that one: the supervisor's job is running camera connections, and
-// which outputs consume them is not its concern. A camera with no rtsp entry
-// keeps a nil sink, which is the state the HTTP path has always run in.
+// which outputs consume them is not its concern.
 //
 // Call before Run. It panics afterwards rather than racing a live fleet,
 // matching setBackoff.
-func (s *Supervisor) AttachSinks(sinkFor func(camera, stream string) stream.FrameSink) {
+func (s *Supervisor) AttachSinks(sinkFor func(camera, stream string, rtsp bool) stream.FrameSink) {
 	if s.started.Load() {
 		panic("supervisor: AttachSinks called after Run")
 	}
@@ -401,12 +403,7 @@ func (s *Supervisor) applySinkLocked(e *entry) {
 	if s.sinkFor == nil {
 		return
 	}
-	for _, want := range e.rtsp {
-		if want == e.cfg.Stream {
-			e.cfg.Sink = s.sinkFor(e.cfg.Name, e.cfg.Stream)
-			return
-		}
-	}
+	e.cfg.Sink = s.sinkFor(e.cfg.Name, e.cfg.Stream, slices.Contains(e.rtsp, e.cfg.Stream))
 }
 
 // setBackoff overrides the backoff parameters. Unexported: production code
@@ -677,6 +674,7 @@ func sameStream(e *entry, cam config.Camera) bool {
 		e.cfg.UID == cam.UID &&
 		e.cfg.Username == cam.Username &&
 		e.cfg.Password == cam.Password &&
+		e.cfg.OneConnection == cam.OneConnection &&
 		slices.Contains(cam.RTSP, e.cfg.Stream) == slices.Contains(e.rtsp, e.cfg.Stream)
 }
 

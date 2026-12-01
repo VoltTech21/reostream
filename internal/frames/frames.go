@@ -231,6 +231,20 @@ func (s *Server) Add(path string) *Stream {
 	return st
 }
 
+// Subscribe gives an in-process reader the feed at path: marshaled
+// records, the first a keyframe, until cancel. ok is false for a path no
+// stream feeds.
+func (s *Server) Subscribe(path string) (records <-chan []byte, cancel func(), ok bool) {
+	s.mu.Lock()
+	st, ok := s.streams[path]
+	s.mu.Unlock()
+	if !ok {
+		return nil, nil, false
+	}
+	sub, cancel := st.subscribe()
+	return sub.ch, cancel, true
+}
+
 // Handles reports whether the request path is one this server serves.
 func Handles(r *http.Request) bool {
 	return strings.HasSuffix(r.URL.Path, ".frames")

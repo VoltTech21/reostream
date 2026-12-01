@@ -149,6 +149,10 @@ type CameraReport struct {
 	// OneConnection is set when the camera turned out to allow a single
 	// connection, so only its main stream is offered (#44).
 	OneConnection bool
+	// SharedStreams is set when, on that one connection, a stream besides
+	// main sent its picture too, so the camera is added with
+	// one_connection and those streams.
+	SharedStreams bool
 	// NotReolink is set when whatever answered on the port replied in
 	// something other than Reolink's protocol: a Google speaker or a
 	// dashcam can have port 9000 open too.
@@ -523,11 +527,29 @@ func retryMainAlone(ctx context.Context, login io.Closer, addr string, opts baic
 		if err != nil {
 			continue
 		}
+		// The other streams are asked for beside main on one connection,
+		// the way reostream will run them (one_connection): two cameras
+		// tested on 11-30 served main and sub at full rate that way. One
+		// that sends nothing there is left out, as before.
+		var others []string
+		for _, sr := range rep.Streams {
+			if sr.Name != "main" && !sr.Absent {
+				others = append(others, streamKinds[sr.Name])
+			}
+		}
+		shared, sharedErrs := map[string]baichuan.StreamInfo{}, map[string]error{}
+		if len(others) > 0 {
+			shared, sharedErrs = sharedStreamInfo(ctx, addr, opts, append([]string{streamKinds["main"]}, others...))
+		}
 		for i, sr := range rep.Streams {
 			switch {
 			case sr.Name == "main":
 				rep.Streams[i] = streamReport("main", info, nil)
-			case !sr.Absent:
+			case sr.Absent:
+			case sharedErrs[streamKinds[sr.Name]] == nil && shared[streamKinds[sr.Name]].Codec != "":
+				rep.Streams[i] = streamReport(sr.Name, shared[streamKinds[sr.Name]], nil)
+				rep.SharedStreams = true
+			default:
 				rep.Streams[i] = StreamReport{Name: sr.Name, Undetermined: true, Reason: oneConnectionReason}
 			}
 		}
@@ -537,11 +559,15 @@ func retryMainAlone(ctx context.Context, login io.Closer, addr string, opts baic
 	return false
 }
 
-// streamInfo is baichuan.GetStreamInfo, a var so a test can play a camera
-// that allows one connection.
-var streamInfo = baichuan.GetStreamInfo
+// streamInfo is baichuan.GetStreamInfo, and sharedStreamInfo
+// baichuan.SharedStreamInfo, vars so a test can play a camera that allows
+// one connection.
+var (
+	streamInfo       = baichuan.GetStreamInfo
+	sharedStreamInfo = baichuan.SharedStreamInfo
+)
 
-const oneConnectionReason = "this camera allows one connection at a time and each stream needs its own, so only main is offered"
+const oneConnectionReason = "this camera allows one connection at a time, and this stream sent nothing beside main on it"
 
 // allRefused reports whether every stream read failed because the camera
 // closed or reset the connection, the way a camera that already has its one
@@ -664,6 +690,9 @@ type probeJSON struct {
 	Streams         []probeJSONStream `json:"streams"`
 	ServicesEnabled bool              `json:"services_enabled,omitempty"`
 	Note            string            `json:"note,omitempty"`
+	// OneConnection asks the setup page to add the camera with
+	// one_connection = true.
+	OneConnection bool `json:"one_connection,omitempty"`
 }
 
 type probeJSONStream struct {
@@ -674,7 +703,11 @@ type probeJSONStream struct {
 func writeProbeJSON(w http.ResponseWriter, rep CameraReport) {
 	out := probeJSON{Streams: []probeJSONStream{}, ServicesEnabled: rep.ServicesEnabled}
 	if rep.OneConnection {
-		out.Note = "This camera allows one connection at a time, and each stream needs its own, so only main is offered."
+		out.OneConnection = true
+		out.Note = "This camera allows one connection at a time, so only main is offered."
+		if rep.SharedStreams {
+			out.Note = "This camera allows one connection at a time, so all of its streams will share that one connection. Other things that open a connection of their own, like its settings pages and alerts, can't reach it while it streams."
+		}
 	}
 	var skipped []string
 	for _, st := range rep.Streams {

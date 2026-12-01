@@ -84,7 +84,8 @@ real network, so:
 
 - the setup page finds wired cameras by scanning for port 9000, and battery cameras by
   their UDP search, which only reaches the local network;
-- cameras can upload clips to its FTP receiver (ports 2121-2131).
+- cameras can upload clips to its FTP receiver (ports 2121-2131);
+- the Home app finds the HomeKit bridge over mDNS, which does not cross a bridge network.
 
 On bridge networking, map 8560, 8561, 8562 and 2121-2131, and add cameras by address if
 the search does not find them.
@@ -256,9 +257,10 @@ streams = ["main", "sub"]
 ```
 
 Channels are added by hand in the config for now; the Setup page does not ask for one.
-Every stream works through the recorder (main, sub, extern, and a TrackMix's zoom). Behind a
-recorder the second lens has a single stream, so `zoom_sub` is the same picture as `zoom`
-there. The camera's settings page works too: each setting is read and written on that
+Every stream works through the recorder (main, sub, extern, and a dual-lens camera's zoom).
+For `zoom_sub`, reostream asks the recorder for the second lens's Fluent stream, as the
+Reolink app does on an RLN36. A recorder that sends nothing for it within 30 seconds is
+remembered until reostream restarts, and `zoom_sub` then shows the same picture as `zoom`. The camera's settings page works too: each setting is read and written on that
 camera's channel.
 The pages that set the whole device (date and time, network ports) are refused for a
 channel camera, because behind a recorder they would change the recorder itself. Tested on
@@ -302,6 +304,27 @@ turn that switch off. To recover a camera it has already taken, either add the c
 through the NVR (its address and channel, as above, with the NVR's login), add it back to
 the NVR and use the NVR's own camera settings to set a password you choose, or factory reset
 the camera and set it up again with the NVR's switch off.
+
+### A camera that allows one connection
+
+Some cameras allow only one connection at a time: a D800 V2 on firmware 3.1 resets every
+login after the first (#44). reostream normally opens one connection per stream, so such a
+camera gets main and nothing else. With `one_connection = true` in its block, all of its
+streams share one connection, the way a recorder's do. Adding the camera from the Setup page
+notices this and sets it when main and sub both work that way.
+
+```toml
+[[camera]]
+name = "d800"
+# ...
+streams = ["main", "sub"]
+one_connection = true
+```
+
+While the camera streams, its one connection is taken, so anything that opens a connection
+of its own still can't reach it: its settings pages, two-way audio, alerts and its SD card
+recordings. A battery camera or one behind a recorder doesn't need this setting, and a
+camera's zoom lens isn't served over a shared connection yet.
 
 ## Control page
 
@@ -443,6 +466,17 @@ name = "porch"
 talk_gain_db = -12
 ```
 
+Save talk to Recordings, on the same Audio page or `record_talk = true` in the block, keeps
+a copy of each conversation held from the page's Talk button. While the button is held, and
+for 5 seconds after, reostream saves the camera's sub stream, picture and sound, and it shows
+in the camera's Recordings as a Talk clip. The camera's own microphone hears its speaker, so
+both sides are in it (checked on two cameras with speakers; a camera that cancels its own
+speaker would keep only the far side). Recording starts at the stream's
+next keyframe, so the first second or two can be missed. Clips are kept in the data folder
+under `talk/<camera>/`; nothing deletes them. It is off unless turned on, since it records
+a conversation: check that's allowed where the camera is. Talk through a recorder's RTSP
+back channel (Frigate's talk button) is not saved.
+
 ## Frames feed
 
 `/<cam>.frames` on port 8560 streams one record per access unit, for clients that feed a
@@ -523,6 +557,66 @@ versions only; update reostream the way you installed it. To know the latest ver
 GitHub's latest release four times a day, the only call reostream makes to the internet.
 `update_check = false` under `[events]` (or unticking **Show new reostream versions in Home
 Assistant**) stops that; the entity then shows only the installed version.
+
+## Apple Home (HomeKit)
+
+reostream can put the cameras in Apple's Home app itself, with no Homebridge or go2rtc in
+between. Turn it on under Settings > HomeKit, or in the config:
+
+```toml
+[homekit]
+name = "reostream"   # the bridge's name in the Home app
+# port = 51827       # TCP; the default
+# pin = "123-45-678" # the setup code; reostream makes one if this is not set
+```
+
+The cameras appear as one bridge, so the Home app pairs once for all of them. Settings >
+HomeKit shows a QR code: in the Home app, tap **+**, then **Add Accessory**, and scan it.
+Or tap **More options**, choose the bridge, and type the code shown beside the QR code. The
+Home app warns that the bridge is not certified; choose **Add Anyway**. Anyone you share
+the home with sees the cameras too.
+
+Each camera has:
+
+- live video from its sub stream (its main stream if it runs no sub), passed through
+  as the camera sends it. The Home app asks for a size and bitrate; the sub stream goes
+  as it is, which is what a phone screen needs.
+- the tile's picture, the camera's own snapshot.
+- a motion sensor, on while the camera reports motion or any object (person, vehicle,
+  animal). It is on the camera itself, so the Home app's motion notifications carry the
+  camera's picture: turn them on in the camera's settings in the Home app. A camera on its
+  own address feeds it with its own alerts, no MQTT needed; one behind an NVR or Home Hub
+  gets one only with a `motion_topic`.
+
+Limits:
+
+- **Same network.** Phones find the bridge over mDNS, which does not cross routers or
+  Docker's bridge network. Run reostream with host networking (the Home Assistant app
+  already does). A firewall on the host has to let in TCP 51827 and mDNS (UDP 5353).
+- **Away from home** needs a Home hub (an Apple TV or HomePod) in the home, as for any
+  HomeKit camera.
+- **H.264 only.** HomeKit plays nothing else. A camera whose sub stream is H.265 sends its
+  main stream instead, when that one is H.264. With both H.265, live view ends at once,
+  with the reason in the log; set its sub stream to H.264 in the camera's Encoding
+  settings.
+- **No sound** in live view yet. HomeKit takes Opus or AAC-ELD, and the cameras send
+  AAC-LC.
+- **No recording** to iCloud (HomeKit Secure Video).
+- **Battery cameras are left out,** so the Home app never wakes them.
+- **Cameras behind an NVR or Home Hub** have video and pictures, but no motion sensor
+  unless they have a `motion_topic`: reostream has no alert connection of its own for
+  them.
+
+Pairing keys and pairings are kept in `homekit/` beside `config.toml`; keep it with the
+rest of the data directory, or the Home app has to pair again.
+
+### Starting over
+
+**Reset pairing** under Settings > HomeKit forgets every paired Home app and gives the
+bridge a new identity. Use it when the home was deleted, or the bridge shows **No
+Response** and will not come back. Remove the old bridge in the Home app (its settings,
+**Remove Bridge**), then add it again with the same code. Rooms and names are set up again
+there.
 
 ## Battery cameras
 

@@ -1,0 +1,33 @@
+# Issues waiting on the reporter. Label one "needs info" when asking for a log,
+# a capture or a test; take the label off once they answer. Fourteen days
+# with no word on a labelled issue brings one reminder, and seven more close
+# it. Unlabelled issues and pull requests are never touched.
+name: needs info
+
+on:
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v9
+        with:
+          only-labels: needs info
+          stale-issue-label: no reply
+          days-before-stale: 14
+          days-before-close: 7
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-message: >
+            Still seeing this? The issue is waiting on the information asked for
+            above, and closes in 7 days without it. Any comment here keeps it open.
+          close-issue-message: >
+            Closing, since I can't go further without the information asked for
+            above. Comment here with it and I'll reopen it.
+          close-issue-reason: not_planned

@@ -114,6 +114,15 @@ var stallTimeout = 2 * time.Second
 // shorten it.
 var strayReset = 10 * time.Second
 
+// staleRejoin is how long a preview may go without media of its own before
+// a reader joining it asks the recorder for it again, for every reader on
+// it (#31). Each reader's media watchdog fails and retries on its own
+// clock, so with several on one preview (extern, zoom and zoom_sub are one
+// preview behind a recorder) one of them is always holding it, and a
+// request the recorder will never serve was otherwise never replaced. A var
+// so a test can shorten it.
+var staleRejoin = 10 * time.Second
+
 // sharedPingInterval matches the cadence a stream pings its own connection
 // at (internal/stream's pingInterval).
 var sharedPingInterval = 10 * time.Second
@@ -197,6 +206,10 @@ func (s *Shared) Subscribe(channel int, stream string) (*Sub, error) {
 		s.previews[key] = p
 		// The first reader sees the preview from its first message.
 		sub.synced = true
+	} else if time.Since(p.fed) >= staleRejoin {
+		if err := s.reask(p); err != nil {
+			return nil, err
+		}
 	} else if p.info != nil {
 		// The buffer is new and empty, and demux cannot see this reader
 		// until the lock is released, so this cannot block.
@@ -204,6 +217,24 @@ func (s *Shared) Subscribe(channel int, stream string) (*Sub, error) {
 	}
 	p.readers[sub] = true
 	return sub, nil
+}
+
+// reask stops p's request and asks for the stream again under a new handle,
+// keeping its readers, who each wait for the new request's first keyframe.
+// The caller holds s.mu.
+func (s *Shared) reask(p *preview) error {
+	log.Printf("baichuan: nothing for channel %d %s in %s; asking the recorder for it again", p.channel, p.stream, staleRejoin)
+	_ = s.conn.StopVideoOn(p.channel, p.handle, p.stream)
+	s.handle++
+	counter, err := s.conn.startVideoOn(p.channel, s.handle, p.stream)
+	if err != nil {
+		return fmt.Errorf("baichuan: start channel %d %s: %w", p.channel, p.stream, err)
+	}
+	p.handle, p.counter, p.echoed, p.fed, p.info = s.handle, counter, false, time.Now(), nil
+	for r := range p.readers {
+		r.synced = false
+	}
+	return nil
 }
 
 // unsubscribe removes sub, stopping its stream if nobody else reads it.

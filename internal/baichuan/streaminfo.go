@@ -106,3 +106,82 @@ func streamInfoResult(info StreamInfo, stream string, cause error) (StreamInfo, 
 	}
 	return StreamInfo{}, fmt.Errorf("baichuan: %s: %w", stream, cause)
 }
+
+// SharedStreamInfo is GetStreamInfo for several streams at once, all asked
+// for on one connection (see Shared), for a camera that allows only one
+// (#44). It returns what each stream sent and, for each that sent nothing
+// usable in time, why. Two cameras tested on 11-30 sent main and sub at
+// their full rates side by side on one connection.
+func SharedStreamInfo(ctx context.Context, addr string, opts Options, streams []string) (map[string]StreamInfo, map[string]error) {
+	ctx, cancel := context.WithTimeout(ctx, streamInfoTimeout)
+	defer cancel()
+	infos, errs := map[string]StreamInfo{}, map[string]error{}
+	conn, err := Dial(ctx, addr, opts)
+	if err != nil {
+		for _, st := range streams {
+			errs[st] = err
+		}
+		return infos, errs
+	}
+	s := NewShared(conn, Support{}, nil)
+	defer s.Close()
+
+	type result struct {
+		stream string
+		info   StreamInfo
+		err    error
+	}
+	results := make(chan result, len(streams))
+	started := 0
+	for _, st := range streams {
+		sub, err := s.Subscribe(opts.Channel, st)
+		if err != nil {
+			errs[st] = err
+			continue
+		}
+		started++
+		go func(st string, sub *Sub) {
+			var info StreamInfo
+			d := NewDepacketizer()
+			for info.Codec == "" || (info.Width == 0 && info.Height == 0) {
+				select {
+				case m, ok := <-sub.Messages():
+					if !ok {
+						info, err := streamInfoResult(info, st, sub.Err())
+						results <- result{st, info, err}
+						return
+					}
+					d.Write(m.Payload, m.StartsPacket)
+					for {
+						f, ok := d.Next()
+						if !ok {
+							break
+						}
+						switch f.Kind {
+						case FrameInfo:
+							info.Width, info.Height = f.Width, f.Height
+						case FrameIFrame, FramePFrame:
+							if f.Codec != "" {
+								info.Codec = f.Codec
+							}
+						}
+					}
+				case <-ctx.Done():
+					info, err := streamInfoResult(info, st, ctx.Err())
+					results <- result{st, info, err}
+					return
+				}
+			}
+			results <- result{st, info, nil}
+		}(st, sub)
+	}
+	for i := 0; i < started; i++ {
+		r := <-results
+		if r.err != nil {
+			errs[r.stream] = r.err
+		} else {
+			infos[r.stream] = r.info
+		}
+	}
+	return infos, errs
+}

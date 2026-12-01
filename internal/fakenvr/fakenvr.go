@@ -38,6 +38,18 @@ const deviceInfo = `<?xml version="1.0" encoding="UTF-8" ?>
 </body>
 `
 
+// cameraInfo is a camera's login reply, for AsCamera: every camera has "ipc"
+// in its type.
+const cameraInfo = `<?xml version="1.0" encoding="UTF-8" ?>
+<body>
+<DeviceInfo version="1.1">
+<type>ipc</type>
+<channelNum>1</channelNum>
+<typeInfo>IPC</typeInfo>
+</DeviceInfo>
+</body>
+`
+
 // support is the recorder's Support document, cut down.
 const support = `<?xml version="1.0" encoding="UTF-8" ?>
 <body>
@@ -93,7 +105,21 @@ type Recorder struct {
 	// empty status reply carrying its offset, and no media. Only a new
 	// connection is served normally.
 	StuckAfterDark bool
-	maxConns       int
+
+	// NoMobileStream never sends media to a mobileStream preview, for a
+	// recorder (a Home Hub, perhaps) that has no Fluent stream for a second
+	// lens.
+	NoMobileStream bool
+
+	// DeadIfAskedDark answers a preview asked for while its channel is
+	// dark (see Silence) and never sends it anything, even once the
+	// channel is back; only a new request for the channel is served (#31).
+	DeadIfAskedDark bool
+
+	// AsCamera logs in as a camera on its own rather than a recorder,
+	// for a camera that serves several previews on one connection (#44).
+	AsCamera bool
+	maxConns int
 }
 
 // New starts a fake recorder serving the media in capture, a server-side
@@ -285,7 +311,13 @@ func (r *Recorder) serve(c net.Conn) {
 	if _, err := in.Next(); err != nil {
 		return
 	}
-	if err := baichuan.NewWriter(c).Write(r.reply, []byte(deviceInfo)); err != nil {
+	login := deviceInfo
+	r.mu.Lock()
+	if r.AsCamera {
+		login = cameraInfo
+	}
+	r.mu.Unlock()
+	if err := baichuan.NewWriter(c).Write(r.reply, []byte(login)); err != nil {
 		return
 	}
 	in.SetAESKey(r.key)
@@ -374,7 +406,11 @@ func (r *Recorder) serve(c net.Conn) {
 		r.mu.Lock()
 		stop := make(chan struct{})
 		running[key] = stop
+		dead := r.DeadIfAskedDark && r.silent[p.Channel] || r.NoMobileStream && p.Stream == baichuan.StreamMobile
 		r.mu.Unlock()
+		if dead {
+			continue
+		}
 		// The reply carries the request's own offset, which is how a
 		// client tells which preview a message belongs to.
 		go r.send(c, m.Header.EncOffset, p.Channel, stop, done)

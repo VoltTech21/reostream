@@ -101,6 +101,11 @@ const (
 	StreamMain   = "mainStream"
 	StreamSub    = "subStream"
 	StreamExtern = "externStream"
+	// StreamMobile is what the Reolink app asks an RLN36 for as a dual-lens
+	// camera's Fluent view, beside externStream for Clear, on the camera's
+	// own channel (#31, a capture of the app switching, 12-01). Its handle
+	// there was 2<<8|channel, against 1 for sub and 4 for extern.
+	StreamMobile = "mobileStream"
 )
 
 // StreamID is the value the encryption-offset field carries for each stream.
@@ -108,6 +113,8 @@ func StreamID(stream string) byte {
 	switch stream {
 	case StreamSub:
 		return 1
+	case StreamMobile:
+		return 2
 	case StreamExtern:
 		return 4
 	default:

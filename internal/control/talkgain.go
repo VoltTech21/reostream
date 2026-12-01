@@ -60,3 +60,53 @@ func (s *Server) serveTalkGain(w http.ResponseWriter, r *http.Request) {
 		flash("confirmed", fmt.Sprintf("talk gain %+d dB", db))
 	}
 }
+
+// serveTalkRecord saves the camera's record_talk: whether talking through
+// it from the page saves the conversation to its Recordings (talkrec.go).
+// Like talk_gain_db it is reostream's own setting and restarts nothing.
+func (s *Server) serveTalkRecord(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	back := "/cameras/" + url.PathEscape(name) + "/settings/audio"
+	flash := func(outcome, msg string) {
+		s.setFlash(w, r, Flash{Outcome: outcome, Message: name + ": " + msg})
+		http.Redirect(w, r, back, http.StatusSeeOther)
+	}
+	var on bool
+	switch r.FormValue("on") {
+	case "1":
+		on = true
+	case "0":
+	default:
+		flash("refused", fmt.Sprintf("save talk: %q is not on or off", r.FormValue("on")))
+		return
+	}
+	text, err := loadRawConfig(s.opts.ConfigPath)
+	if err != nil {
+		flash("refused", "save talk: "+err.Error())
+		return
+	}
+	cfg, err := config.LoadRaw(s.opts.ConfigPath)
+	if err != nil {
+		flash("refused", "save talk: "+err.Error())
+		return
+	}
+	cam, ok := cameraNamed(cfg, name)
+	if !ok {
+		http.Error(w, "no camera named "+name, http.StatusNotFound)
+		return
+	}
+	cam.RecordTalk = on
+	text, err = upsertCameraBlock(text, cam)
+	if err == nil {
+		_, err = s.writeAndApply(text)
+	}
+	if err != nil {
+		flash("refused", "save talk: "+err.Error())
+		return
+	}
+	if on {
+		flash("confirmed", "talk is saved to Recordings")
+	} else {
+		flash("confirmed", "talk is not saved")
+	}
+}

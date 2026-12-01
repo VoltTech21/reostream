@@ -381,6 +381,7 @@ func (s *Server) writeAndApply(text string) (string, error) {
 	// The clip receiver and the alert relay follow the file too.
 	go s.syncReceiver()
 	go s.syncRelay()
+	go s.syncHomeKit()
 	return note, nil
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/VoltTech21/reostream/internal/config"
 	"github.com/VoltTech21/reostream/internal/control"
 	"github.com/VoltTech21/reostream/internal/frames"
+	"github.com/VoltTech21/reostream/internal/homekit"
 	"github.com/VoltTech21/reostream/internal/hub"
 	"github.com/VoltTech21/reostream/internal/presence"
 	"github.com/VoltTech21/reostream/internal/rtsp"
@@ -284,10 +285,10 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			rtspSrv.RequireLogin(streamUser, streamPass)
 		}
 	}
-	sup.AttachSinks(func(camera, st string) stream.FrameSink {
+	sup.AttachSinks(func(camera, st string, onRTSP bool) stream.FrameSink {
 		path := rtsp.Path(camera, st)
 		fs := framesSrv.Add(path)
-		if rtspSrv == nil {
+		if rtspSrv == nil || !onRTSP {
 			return fs
 		}
 		rs := rtspSrv.Add(path)
@@ -348,6 +349,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 	// run prints. Reading cfg.Control.Listen in any of them sends an
 	// operator who moved the port to a URL that answers nothing.
 	controlListen := ""
+	var ctl *control.Server
 	if cfg.Control != nil {
 		controlListen = cfg.Control.Listen
 	}
@@ -359,7 +361,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		if page.basePath != "" {
 			basePath = page.basePath
 		}
-		ctl, err := control.New(control.Options{
+		c, err := control.New(control.Options{
 			BasePath:        basePath,
 			HAIngress:       page.haIngress,
 			Password:        cfg.Control.Password,
@@ -378,6 +380,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			cancelSup()
 			return nil, fmt.Errorf("control: %w", err)
 		}
+		ctl = c
 		claimToken = ctl.ClaimToken()
 		// Listen here rather than inside ListenAndServe, so the address the
 		// kernel actually chose is knowable. With ":0" that is the only way
@@ -403,6 +406,33 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			}
 		}()
 	}
+
+	// HomeKit (#32): wired cameras only, since every look from the Home app
+	// would wake a battery camera. Cameras added on the page join at the
+	// next start.
+	// HomeKit (#32). The manager runs the bridge while the config has a
+	// [homekit] section and follows the page's changes; it is there even
+	// when the section is not, so turning it on needs no restart.
+	hkOpts := homekit.ManagerOptions{
+		Dir:     filepath.Join(filepath.Dir(configPath), "homekit"),
+		Version: control.Version(),
+		Subscribe: func(camera, st string) (<-chan []byte, func(), bool) {
+			return framesSrv.Subscribe(rtsp.Path(camera, st))
+		},
+	}
+	if ctl != nil {
+		hkOpts.Snap = ctl.Snap
+	}
+	hkm := homekit.NewManager(hkOpts)
+	if ctl != nil {
+		ctl.SetHomeKit(hkm)
+	} else if err := hkm.Apply(cfg); err != nil {
+		log.Printf("homekit: %v", err)
+	}
+	go func() {
+		<-supCtx.Done()
+		hkm.Stop()
+	}()
 
 	// After the control server, so the message can carry its claim token,
 	// and before anything blocks: a fresh install must say what it is and

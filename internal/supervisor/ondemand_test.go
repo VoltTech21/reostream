@@ -137,7 +137,7 @@ func TestBatteryStreamsGetNoRTSP(t *testing.T) {
 	cam := battery
 	cam.RTSP = []string{"sub", "main"}
 	s := New([]config.Camera{cam}, counting(new(int32), new(int32)))
-	s.AttachSinks(func(camera, st string) stream.FrameSink {
+	s.AttachSinks(func(camera, st string, _ bool) stream.FrameSink {
 		t.Fatalf("RTSP sink built for battery stream %s/%s", camera, st)
 		return nil
 	})

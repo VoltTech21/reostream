@@ -401,3 +401,73 @@ func TestPoolReconnectsWhenTheRecorderServesOnlyAnOldRequest(t *testing.T) {
 		t.Fatalf("%d connections to the recorder, want 2", got)
 	}
 }
+
+// #31: extern, zoom and zoom_sub behind a recorder are one preview, and
+// each stream gives up and rejoins it on its own clock, so one is always
+// holding it. A recorder that never serves a request made while the
+// channel was dark then left them all on that request for good: a reader
+// rejoining a preview with nothing of its own for staleRejoin asks for it
+// again, for everyone on it.
+func TestPoolAsksAgainForAStalePreviewOthersAreHolding(t *testing.T) {
+	defer baichuan.SetStaleRejoin(200 * time.Millisecond)()
+	nvr := fakenvr.New(t, h265Capture(t))
+	nvr.DeadIfAskedDark = true
+	p := baichuan.NewPool()
+	nvr.Silence(3, true)
+	holder := openSub(t, p, nvr.Addr(), 3, baichuan.StreamExtern)
+	time.Sleep(50 * time.Millisecond)
+	nvr.Silence(3, false)
+
+	// Too soon: the request may simply not be answered yet.
+	early := openSub(t, p, nvr.Addr(), 3, baichuan.StreamExtern)
+	early.Close()
+	if got := len(nvr.Starts()); got != 1 {
+		t.Fatalf("%d requests, want the first one only", got)
+	}
+	time.Sleep(250 * time.Millisecond)
+	rejoined := openSub(t, p, nvr.Addr(), 3, baichuan.StreamExtern)
+	frames(t, rejoined, 3, baichuan.StreamExtern, 3)
+	frames(t, holder, 3, baichuan.StreamExtern, 3)
+	if got := len(nvr.Starts()); got != 2 {
+		t.Fatalf("%d requests, want the stale one asked again once", got)
+	}
+	if got := nvr.Accepts(); got != 1 {
+		t.Fatalf("%d connections, want the one", got)
+	}
+}
+
+// #44: a camera that allows one connection has all its streams on one,
+// though it answers as a camera; without one_connection each stream still
+// gets its own connection, as every camera on its own always has.
+func TestPoolSharesOneConnectionForACameraThatAllowsOne(t *testing.T) {
+	cam := fakenvr.New(t, h265Capture(t))
+	cam.AsCamera = true
+	p := baichuan.NewPool()
+	opts := baichuan.Options{Username: "admin", OneConnection: true}
+	var subs []*baichuan.Sub
+	for _, st := range []string{baichuan.StreamMain, baichuan.StreamSub} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		sub, conn, err := p.Open(ctx, cam.Addr(), opts, 0, st)
+		cancel()
+		if err != nil || conn != nil || sub == nil {
+			t.Fatalf("%s: sub %v conn %v err %v, want a reader on a shared connection", st, sub != nil, conn != nil, err)
+		}
+		t.Cleanup(func() { sub.Close() })
+		subs = append(subs, sub)
+	}
+	frames(t, subs[0], 0, baichuan.StreamMain, 5)
+	frames(t, subs[1], 0, baichuan.StreamSub, 5)
+	if got := cam.Accepts(); got != 1 {
+		t.Fatalf("%d connections to the camera, want 1", got)
+	}
+
+	plain := fakenvr.New(t, h265Capture(t))
+	plain.AsCamera = true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sub, conn, err := p.Open(ctx, plain.Addr(), baichuan.Options{Username: "admin"}, 0, baichuan.StreamMain)
+	if err != nil || sub != nil || conn == nil {
+		t.Fatalf("without one_connection: sub %v conn %v err %v, want a connection of its own", sub != nil, conn != nil, err)
+	}
+	conn.Close()
+}

@@ -87,6 +87,11 @@ func (p *Pool) Open(ctx context.Context, addr string, opts Options, channel int,
 	if max <= 0 {
 		max = DefaultMaxPreviews
 	}
+	if opts.OneConnection {
+		// Every stream of a camera that allows one connection has to fit
+		// on it: a second connection would be reset at login (#44).
+		max = int(^uint(0) >> 1)
+	}
 	key := poolKey(addr, opts)
 	for {
 		p.mu.Lock()
@@ -95,7 +100,7 @@ func (p *Pool) Open(ctx context.Context, addr string, opts Options, channel int,
 			g = &poolGroup{}
 			p.groups[key] = g
 		}
-		if g.camera {
+		if g.camera && !opts.OneConnection {
 			p.mu.Unlock()
 			return p.openCamera(ctx, key, addr, opts)
 		}
@@ -160,7 +165,7 @@ func (p *Pool) openNew(ctx context.Context, g *poolGroup, addr string, opts Opti
 	if err != nil {
 		return nil, nil, err
 	}
-	if !IsRecorder(conn.DeviceInfo()) {
+	if !IsRecorder(conn.DeviceInfo()) && !opts.OneConnection {
 		p.mu.Lock()
 		g.camera = true
 		p.mu.Unlock()

@@ -32,6 +32,9 @@ type recClip struct {
 	// camera's folder. A saved clip plays from disk without the camera.
 	Saved bool
 	Rel   string
+	// Talk is a conversation saved while talking through the camera
+	// (talkrec.go); Rel is then its path under the camera's talk folder.
+	Talk bool
 }
 
 func (c recClip) StartParam() string { return c.Start.Format(recTimeFormat) }
@@ -193,8 +196,12 @@ func (s *Server) serveRecordings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	talks := talkClips(s.opts.ConfigPath, cam.Name)
 	savedDays := map[time.Time]bool{}
 	for _, c := range saved {
+		savedDays[time.Date(c.Start.Year(), c.Start.Month(), c.Start.Day(), 0, 0, 0, 0, time.Local)] = true
+	}
+	for _, c := range talks {
 		savedDays[time.Date(c.Start.Year(), c.Start.Month(), c.Start.Day(), 0, 0, 0, 0, time.Local)] = true
 	}
 
@@ -247,6 +254,12 @@ func (s *Server) serveRecordings(w http.ResponseWriter, r *http.Request) {
 	for _, c := range saved {
 		if sameDay(c.Start, page.Day) {
 			dayClips = append(dayClips, recClip{RecordFile: baichuan.RecordFile{Start: c.Start, End: c.End, Size: c.Size, Type: "saved"}, Saved: true, Rel: c.Rel, Kind: "saved"})
+		}
+	}
+	// Talk recordings are their own, and never the same as a card clip.
+	for _, c := range talks {
+		if sameDay(c.Start, page.Day) {
+			dayClips = append(dayClips, recClip{RecordFile: baichuan.RecordFile{Start: c.Start, End: c.End, Size: c.Size, Type: "talk"}, Talk: true, Rel: c.Rel, Kind: "talk"})
 		}
 	}
 	for _, f := range files {

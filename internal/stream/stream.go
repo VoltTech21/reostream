@@ -117,6 +117,10 @@ type Config struct {
 	// HoldPicture is the camera's hold_picture setting (see config.Camera).
 	HoldPicture bool
 
+	// OneConnection shares one connection between all of the camera's
+	// streams (config.Camera.OneConnection).
+	OneConnection bool
+
 	// Rotate is the camera's rotate setting (see config.Camera); nil
 	// leaves it to what the camera says at login.
 	Rotate *int
@@ -207,6 +211,8 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 		Channel:     cfg.Channel,
 		UID:         cfg.UID,
 		IdleTimeout: cfg.IdleTimeout,
+
+		OneConnection: cfg.OneConnection,
 	}
 	// Behind an NVR or Home Hub the stream is a reader on a connection
 	// other streams share (see baichuan.Shared); a camera on its own still
@@ -214,7 +220,14 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 	var conn *baichuan.Conn
 	var sub *baichuan.Sub
 	var src source
-	if p := currentPool(); p != nil {
+	p := currentPool()
+	if p == nil && cfg.OneConnection {
+		// Recorder sharing turned off still leaves a camera that allows
+		// one connection needing it.
+		p = oneConnectionPool
+	}
+	askedMobile := false
+	if p != nil {
 		channel, want := cfg.Channel, kind
 		if zoom {
 			// Behind a recorder the second lens is the camera's own
@@ -223,11 +236,18 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 			// zoom view on hub channel 3 asked externStream on channel 3,
 			// and never channel 1). Channel 1, asked before, was another
 			// camera's picture on any other channel, and on channel 1 the
-			// wide lens again. The recorder has one stream for the lens,
-			// so zoom_sub reads that same one.
+			// wide lens again.
 			want = baichuan.StreamExtern
+			// zoom_sub is the lens's Fluent stream, which an RLN36 serves
+			// as mobileStream (#31). A recorder that sends nothing for it
+			// is marked, and zoom_sub then reads the zoom picture as before.
 			if cfg.Stream == "zoom_sub" {
-				zoomSubOnce(cfg.Name)
+				if zoomSubOnExtern(cfg.Name) {
+					zoomSubOnce(cfg.Name)
+				} else {
+					want = baichuan.StreamMobile
+					askedMobile = true
+				}
 			}
 		}
 		sub, conn, err = p.Open(ctx, cfg.Address, opts, channel, want)
@@ -377,9 +397,13 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 				// A battery camera paired to a Home Hub looks just like
 				// this while it sleeps, and is retried, and so woken, in a
 				// loop until it is marked one (#43).
+				if askedMobile && !gotVideo {
+					useZoomSubOnExtern(cfg.Name)
+					return fmt.Errorf("stream: %s: no video frame in %s: the recorder sends no Fluent stream (mobileStream) for the second lens; zoom_sub reads the zoom picture from now on", cfg.Name, mediaTimeout)
+				}
 				hint := ""
 				if !cfg.Sleeps {
-					hint = " (a battery camera on a Home Hub does this while asleep: set battery = true for it)"
+					hint = " (if it is a battery camera on a Home Hub, it may be asleep: set battery = true for it)"
 				}
 				return fmt.Errorf("stream: %s: no video frame in %s: the recorder is sending other channels but not this one%s", cfg.Name, mediaTimeout, hint)
 			}
@@ -628,15 +652,27 @@ func droppedEarlyAudio(kind baichuan.FrameKind) bool {
 // channel 0).
 const zoomChannel = 1
 
-// zoomSubOnce says, once per camera, that behind a recorder zoom_sub is
+// zoomSubOnce says, once per camera, that behind this recorder zoom_sub is
 // the same picture as zoom.
 var zoomSubSaid sync.Map
 
 func zoomSubOnce(name string) {
 	if _, said := zoomSubSaid.LoadOrStore(name, true); !said {
-		log.Printf("stream: %s: behind a recorder the second lens has one stream, so zoom_sub is the same picture as zoom", name)
+		log.Printf("stream: %s: behind this recorder the second lens has one stream, so zoom_sub is the same picture as zoom", name)
 	}
 }
+
+// zoomSubExtern holds the cameras whose recorder sent nothing for the
+// second lens's mobileStream, so their zoom_sub reads externStream, the
+// zoom picture. It lasts until reostream restarts.
+var zoomSubExtern sync.Map
+
+func zoomSubOnExtern(name string) bool {
+	_, ok := zoomSubExtern.Load(name)
+	return ok
+}
+
+func useZoomSubOnExtern(name string) { zoomSubExtern.Store(name, true) }
 
 // isZoom reports whether stream is one of the zoom lens's two streams.
 func isZoom(stream string) bool {

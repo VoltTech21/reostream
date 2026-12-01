@@ -40,7 +40,7 @@
 {{range .Kinds}}<button type="button" class="seg-toggle kind-chip kind-{{.}}" data-kind="{{.}}" aria-pressed="true"><span class="kd"></span>{{.}}</button>{{end}}
 </div>
 <ol id="rec-clips">
-{{range $i, $c := .Clips}}<li><button type="button" class="rec-clip kind-{{$c.Kind}}" data-i="{{$i}}" data-kind="{{$c.Kind}}" data-start="{{$c.StartParam}}" data-end="{{$c.EndParam}}" data-audio="{{if $c.HasAudio}}1{{else}}0{{end}}"{{if $c.Saved}} data-saved="{{$c.Rel}}"{{end}}>
+{{range $i, $c := .Clips}}<li><button type="button" class="rec-clip kind-{{$c.Kind}}" data-i="{{$i}}" data-kind="{{$c.Kind}}" data-start="{{$c.StartParam}}" data-end="{{$c.EndParam}}" data-audio="{{if $c.HasAudio}}1{{else}}0{{end}}"{{if $c.Saved}} data-saved="{{$c.Rel}}"{{end}}{{if $c.Talk}} data-talk="{{$c.Rel}}"{{end}}>
 <span class="kd"></span><span class="mono">{{$c.Start.Format "15:04:05"}}</span><span class="dim">{{$c.Seconds}}s</span><span class="rec-type">{{$c.Kind}}</span></button></li>{{end}}
 </ol>
 </aside>

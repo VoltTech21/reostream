@@ -17,3 +17,11 @@ func SetStrayReset(d time.Duration) (restore func()) {
 	strayReset = d
 	return func() { strayReset = old }
 }
+
+// SetStaleRejoin shortens staleRejoin for a test of package baichuan_test,
+// and returns the function that puts it back.
+func SetStaleRejoin(d time.Duration) (restore func()) {
+	old := staleRejoin
+	staleRejoin = d
+	return func() { staleRejoin = old }
+}

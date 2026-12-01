@@ -1742,6 +1742,7 @@ section > .live-url { width: 100%; grid-template-columns: 1fr auto; }
 .seg-radio input:checked + span { background: var(--text); color: var(--ink); font-weight: 600; }
 .clips-form .buttonrow { margin-top: 12px; }
 .kind-saved .kd, .rec-span.kind-saved { background: var(--ok); }
+.kind-talk .kd, .rec-span.kind-talk { background: var(--accent-hi); }
 
 /* Settings > Events */
 .events-form .field input { width: 100%; max-width: 28rem; }
@@ -1841,3 +1842,12 @@ polyline.rule-shape { fill: none; }
 /* The needs-a-password row on a phone: inputs shrink rather than push
    Connect past the screen edge. */
 .cam-auth input { min-width: 0; width: 100%; }
+
+/* HomeKit settings: the setup QR code beside the code to type. The code
+   is drawn black on white in both themes, which is what a phone scans. */
+.hk-add { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; margin-bottom: 14px; }
+.hk-add > div { flex: 1 1 16rem; min-width: 0; }
+.hk-add p { margin: 0 0 8px; }
+.hk-qr { width: 168px; height: 168px; flex: none; border-radius: 6px; }
+.hk-code { font-size: 26px; letter-spacing: .08em; margin: 4px 0 10px; }
+.hint.bad { color: var(--bad); }

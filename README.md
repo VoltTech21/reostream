@@ -136,6 +136,8 @@ Also on port 8560:
 - Two-way audio: on cameras with a speaker, Frigate's talk button works through it.
 - The camera's own detections (motion, person, vehicle, animal) go to MQTT and to Frigate
   as events, so a small box can lean on the camera instead of decoding everything.
+- Apple Home: the cameras show in the Home app as one HomeKit bridge, with live video,
+  pictures and motion sensors, no Homebridge needed.
 - Recordings from the camera's SD card, and a small FTP receiver that keeps a copy of each
   clip the camera uploads.
 - Battery cameras: found by their own UDP search, woken only while someone is watching,
@@ -237,7 +239,7 @@ and writing settings and what to watch out for.
 ## More
 
 - `docs/setup.md`: other ways to run it, the config file, the control page, RTSP, the frames feed,
-  recordings and saved clips, alerts, battery cameras
+  recordings and saved clips, alerts, Apple Home, battery cameras
 - `docs/control.md`: camera control with `reocam`
 - `docs/protocol.md`: what the Baichuan wire actually does
 - `docs/measurements.md`: how every number above was measured

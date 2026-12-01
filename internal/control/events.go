@@ -69,6 +69,21 @@ type eventRelay struct {
 	// kinds. It outlives the relay being replaced, so a config change
 	// keeps them announced. See learn.
 	learned map[string]map[string]bool
+
+	// listen is an in-process reader of every change, HomeKit's motion
+	// sensors. It keeps the relay, and so the cameras' alert connections,
+	// running without MQTT or Frigate. See SetAlertListener.
+	listen func(alarms.Change)
+}
+
+// SetAlertListener hands every camera alert change to fn, as well as to MQTT
+// and Frigate when they are set. fn runs on the relay's publishing path and
+// must not block.
+func (s *Server) SetAlertListener(fn func(alarms.Change)) {
+	relay.mu.Lock()
+	relay.listen = fn
+	relay.mu.Unlock()
+	go s.syncRelay()
 }
 
 // motionReported takes one message from a camera's motion_topic: "ON" or
@@ -252,12 +267,15 @@ func (s *Server) syncRelay() {
 	if ev.MQTT != "" && ev.HADiscovery {
 		discovery = haDiscoveryMessages(prefix, buildVersion(), cfg.Cameras)
 	}
+	relay.mu.Lock()
+	listen := relay.listen
+	relay.mu.Unlock()
 	key := ""
-	if ev.MQTT != "" || ev.Frigate != "" {
+	if ev.MQTT != "" || ev.Frigate != "" || listen != nil {
 		b, _ := json.Marshal(ev)
 		t, _ := json.Marshal(topics)
 		d, _ := json.Marshal(discovery)
-		key = string(b) + "|" + strings.Join(names, ",") + "|" + string(t) + "|" + string(d)
+		key = string(b) + "|" + strings.Join(names, ",") + "|" + string(t) + "|" + string(d) + "|" + fmt.Sprint(listen != nil)
 	}
 	relay.mu.Lock()
 	defer relay.mu.Unlock()
@@ -320,6 +338,9 @@ func (s *Server) syncRelay() {
 		// client has been shut down, and the new relay has its own.
 		if ctx.Err() != nil {
 			return
+		}
+		if listen != nil {
+			listen(c)
 		}
 		if mq != nil {
 			if c.On && len(discovery) > 0 {
@@ -389,7 +410,7 @@ func (s *Server) syncRelay() {
 		}
 		go alarms.Watch(ctx, name, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle)
 	}
-	log.Printf("control: relaying alerts from %d cameras (mqtt %q, frigate %q)", len(names), ev.MQTT, ev.Frigate)
+	log.Printf("control: relaying alerts from %d cameras (mqtt %q, frigate %q, homekit %v)", len(names), ev.MQTT, ev.Frigate, listen != nil)
 }
 
 // frigateEvents opens a Frigate event when the camera starts seeing an

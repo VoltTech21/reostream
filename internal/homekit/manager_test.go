@@ -1,0 +1,123 @@
+package homekit
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/VoltTech21/reostream/internal/config"
+)
+
+// The QR payload carries the code, the bridge category and the IP flag in
+// nine base 36 digits, then the setup id.
+func TestSetupURIPacksTheCodeCategoryAndFlag(t *testing.T) {
+	uri := setupURI("13579246", "AB12")
+	if !strings.HasPrefix(uri, "X-HM://") || !strings.HasSuffix(uri, "AB12") || len(uri) != len("X-HM://")+9+4 {
+		t.Fatalf("%q", uri)
+	}
+	n, err := strconv.ParseUint(uri[7:16], 36, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := n & (1<<27 - 1); code != 13579246 {
+		t.Errorf("code %d", code)
+	}
+	if flags := n >> 27 & 0xf; flags != 2 {
+		t.Errorf("flags %d, want 2 (IP)", flags)
+	}
+	if cat := n >> 31 & 0xff; cat != 2 {
+		t.Errorf("category %d, want 2 (bridge)", cat)
+	}
+	if ver := n >> 43; ver != 0 {
+		t.Errorf("version %d", ver)
+	}
+}
+
+func freePort(t *testing.T) int {
+	l, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// The bridge follows the config: on, rebuilt for a new camera, reset to a
+// new identity with the code kept, and off.
+func TestTheManagerFollowsTheConfig(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(ManagerOptions{Dir: dir})
+	defer m.Stop()
+	port := freePort(t)
+	cfg := &config.Config{
+		HomeKit: &config.HomeKitConfig{Name: "manager test", Port: port},
+		Cameras: []config.Camera{{Name: "door", Streams: []string{"main", "sub"}}},
+	}
+	if err := m.Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	st := m.Status()
+	if !st.On || st.Port != port || len(st.Cameras) != 1 || st.Paired || !strings.HasPrefix(st.SetupURI, "X-HM://") {
+		t.Fatalf("on: %+v", st)
+	}
+	first := m.bridge
+	if m.Apply(cfg); m.bridge != first {
+		t.Fatal("the same config built the bridge again")
+	}
+	cfg2 := *cfg
+	cfg2.Cameras = append(cfg2.Cameras, config.Camera{Name: "yard", Streams: []string{"main"}})
+	if err := m.Apply(&cfg2); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.Status(); len(st.Cameras) != 2 {
+		t.Fatalf("after adding a camera: %+v", st)
+	}
+
+	code := m.Status().Code
+	uuid, _ := os.ReadFile(filepath.Join(dir, "uuid"))
+	os.WriteFile(filepath.Join(dir, "phone.pairing"), []byte("x"), 0o600)
+	if err := m.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "phone.pairing")); !os.IsNotExist(err) {
+		t.Fatal("a pairing survived the reset")
+	}
+	if again, _ := os.ReadFile(filepath.Join(dir, "uuid")); len(uuid) > 0 && string(again) == string(uuid) {
+		t.Fatal("the bridge kept its identity")
+	}
+	if st := m.Status(); !st.On || st.Code != code {
+		t.Fatalf("after reset: %+v, code was %s", st, code)
+	}
+
+	if err := m.Apply(&config.Config{Cameras: cfg.Cameras}); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.Status(); st.On {
+		t.Fatalf("off: %+v", st)
+	}
+	l, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatalf("the port is still held after off: %v", err)
+	}
+	l.Close()
+}
+
+// Only a camera whose motion can reach reostream gets a sensor: its own
+// connection, or a motion_topic; one behind an NVR without one does not.
+func TestReportsMotion(t *testing.T) {
+	for _, tc := range []struct {
+		c    config.Camera
+		want bool
+	}{
+		{config.Camera{Name: "own"}, true},
+		{config.Camera{Name: "nvr", Channel: 3}, false},
+		{config.Camera{Name: "nvr_topic", Channel: 3, MotionTopic: "frigate/nvr/motion"}, true},
+	} {
+		if got := reportsMotion(tc.c); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.c.Name, got, tc.want)
+		}
+	}
+}

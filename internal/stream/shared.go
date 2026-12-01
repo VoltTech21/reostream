@@ -20,6 +20,10 @@ var (
 	pool   = baichuan.NewPool()
 )
 
+// oneConnectionPool carries the streams of cameras with one_connection
+// when recorder sharing is turned off (SetRecorderSharing(0)).
+var oneConnectionPool = baichuan.NewPool()
+
 // SetRecorderSharing sets how many streams one connection to an NVR or
 // Home Hub carries (baichuan.Pool.MaxPreviews). Zero gives every stream a
 // connection of its own, as every release before this one did; negative

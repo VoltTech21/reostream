@@ -167,3 +167,33 @@ func snapError(cam Camera, stream string, err error) (int, string) {
 	}
 	return http.StatusBadGateway, fmt.Sprintf("%s: %v", cam.Name, err)
 }
+
+// Snap is the camera's own still for a caller outside the page, HomeKit's
+// tiles (#32): the same snap message, one per camera at a time.
+func (s *Server) Snap(ctx context.Context, name, stream string) ([]byte, error) {
+	cam, err := s.byName(name)
+	if err != nil {
+		return nil, err
+	}
+	lock := snapLock(cam.Name)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	conn, err := s.dial(ctx, cam)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	sctx, cancel := context.WithTimeout(ctx, snapWait)
+	defer cancel()
+	img, _, err := baichuan.TakeSnap(sctx, conn, stream)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(img, jpegMagic) {
+		return nil, fmt.Errorf("%s sent %d bytes for its %s still that are not a JPEG", cam.Name, len(img), stream)
+	}
+	return img, nil
+}

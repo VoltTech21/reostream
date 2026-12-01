@@ -57,6 +57,15 @@ host's address changes) and a Home Assistant user for the login -- and tick
 **Add the cameras to Home Assistant**. A wired camera gets Motion, Person, Vehicle and
 Animal sensors; a battery camera gets Motion and its Battery level.
 
+## Apple Home (HomeKit)
+
+reostream can put the cameras in Apple's Home app as one bridge, with live video, the
+camera's picture and a motion sensor. Turn it on under **Settings > HomeKit** on reostream's
+page and scan the QR code it shows from the Home app (**+**, **Add Accessory**). The add-on
+already uses host networking, which HomeKit needs to be found. No sound yet. This is
+reostream's own bridge, separate from Home Assistant's HomeKit Bridge integration; a camera
+in both shows up twice in the Home app.
+
 ## Talking through a camera
 
 The talk button on a camera's page needs the microphone, and browsers only give a page
@@ -74,14 +83,15 @@ use them:
 | 8561 | RTSP, unauthenticated, for recorders |
 | 8562 | The page (also opened through Home Assistant) |
 | 2121-2131 | FTP receiver for clips cameras upload, when set up |
+| 51827 | HomeKit, when turned on |
 
 The streaming ports have no password, as a recorder needs. If the host is reachable from
 networks you do not trust, firewall 8560 and 8561 there.
 
 ## Data and backups
 
-Everything reostream keeps, its `config.toml` included, is in the add-on's `/data`
-directory, which survives updates and is part of Home Assistant backups. That file holds
+Everything reostream keeps, its `config.toml` and the HomeKit pairing included, is in the
+add-on's `/data` directory, which survives updates and is part of Home Assistant backups. That file holds
 your cameras' passwords, so encrypt backups you store elsewhere. Clips the cameras upload
 (in `/data/clips`) are left out of backups, since they would make every backup huge.
 

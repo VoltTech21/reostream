@@ -42,7 +42,7 @@ import (
 // renders with the wrong chrome. Any template added under templates/ must
 // be added to this list too.
 //
-//go:embed templates/password.html templates/accounts.html templates/blocks.html templates/claim.html templates/discover.html templates/addfound.html templates/camera.html templates/camshell.html templates/appsettings.html templates/about.html templates/nvr.html templates/events.html templates/raw.html templates/recordings.html templates/cameras.html templates/config.html templates/dashboard.html templates/wall.html templates/flash.html templates/layout.html templates/login.html templates/logs.html templates/probe.html templates/result.html templates/setup.html templates/time.html templates/urls.html templates/view.html templates/align.html
+//go:embed templates/password.html templates/accounts.html templates/blocks.html templates/claim.html templates/discover.html templates/addfound.html templates/camera.html templates/camshell.html templates/appsettings.html templates/about.html templates/nvr.html templates/events.html templates/homekit.html templates/raw.html templates/recordings.html templates/cameras.html templates/config.html templates/dashboard.html templates/wall.html templates/flash.html templates/layout.html templates/login.html templates/logs.html templates/probe.html templates/result.html templates/setup.html templates/time.html templates/urls.html templates/view.html templates/align.html
 var templateFS embed.FS
 
 // Explicit, for the same reason the template list above is, plus one of
@@ -172,6 +172,10 @@ type Options struct {
 
 type Server struct {
 	opts Options
+
+	// hk is the HomeKit bridge, set after New by SetHomeKit.
+	hkMu sync.Mutex
+	hk   HomeKit
 
 	// dataWarning is DataDirWarning for the config's folder, read once.
 	dataWarning string
@@ -519,6 +523,9 @@ var routePatterns = []string{
 	"GET /settings/events",
 	"POST /settings/events",
 	"GET /settings/events/recent",
+	"GET /settings/homekit",
+	"POST /settings/homekit",
+	"POST /settings/homekit/reset",
 	"POST /settings/nvr",
 	"POST /cameras/{name}/netport",
 	"POST /cameras/{name}/talkgain",
@@ -529,6 +536,8 @@ var routePatterns = []string{
 	"GET /cameras/{name}/recordings",
 	"GET /cameras/{name}/recordings/clip",
 	"GET /cameras/{name}/recordings/saved",
+	"GET /cameras/{name}/recordings/talk",
+	"POST /cameras/{name}/talkrecord",
 	"POST /cameras/{name}/clips",
 	"POST /cameras/{name}/raw",
 	"POST /cameras/{name}/ptz/preset",
@@ -614,6 +623,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /settings/events", s.wrap(http.HandlerFunc(s.serveEventsPage)))
 	mux.Handle("POST /settings/events", s.wrap(http.HandlerFunc(s.saveEventsPage)))
 	mux.Handle("GET /settings/events/recent", s.wrap(http.HandlerFunc(s.serveRecentEvents)))
+	mux.Handle("GET /settings/homekit", s.wrap(http.HandlerFunc(s.serveHomeKitPage)))
+	mux.Handle("POST /settings/homekit", s.wrap(http.HandlerFunc(s.saveHomeKitPage)))
+	mux.Handle("POST /settings/homekit/reset", s.wrap(http.HandlerFunc(s.serveHomeKitReset)))
 	mux.Handle("POST /settings/nvr", s.wrap(http.HandlerFunc(s.serveNVR)))
 	mux.Handle("GET /password", s.wrap(http.HandlerFunc(s.servePasswordPage)))
 	mux.Handle("POST /password", s.wrap(http.HandlerFunc(s.serveApplyPassword)))
@@ -648,6 +660,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /cameras/{name}/recordings", s.wrap(http.HandlerFunc(s.serveRecordings)))
 	mux.Handle("GET /cameras/{name}/recordings/clip", s.wrap(http.HandlerFunc(s.serveRecordingClip)))
 	mux.Handle("GET /cameras/{name}/recordings/saved", s.wrap(http.HandlerFunc(s.serveSavedClip)))
+	mux.Handle("GET /cameras/{name}/recordings/talk", s.wrap(http.HandlerFunc(s.serveTalkClip)))
+	mux.Handle("POST /cameras/{name}/talkrecord", s.wrap(http.HandlerFunc(s.serveTalkRecord)))
 	mux.Handle("POST /cameras/{name}/clips", s.wrap(http.HandlerFunc(s.serveApplyClips)))
 	mux.Handle("POST /cameras/{name}/raw", s.wrap(http.HandlerFunc(s.serveApplyRawValue)))
 	mux.Handle("POST /cameras/{name}/ptz/preset", s.wrap(http.HandlerFunc(s.serveApplyPreset)))

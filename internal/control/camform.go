@@ -155,6 +155,8 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 		cam.MotionWake = existing.MotionWake
 		cam.Rotate = existing.Rotate
 		cam.TalkGainDB = existing.TalkGainDB
+		cam.RecordTalk = existing.RecordTalk
+		cam.OneConnection = existing.OneConnection
 		cfg.Cameras[i] = cam
 		// cfg.Validate: the daemon's own validation runs over the whole
 		// config, so a form submission is held to exactly the rules
@@ -165,6 +167,9 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 	if cam.Password == passwordUnchanged {
 		cam.Password = ""
 	}
+	// Set by the setup page when the probe found a camera that allows one
+	// connection and its streams worked side by side on it (#44).
+	cam.OneConnection = form.Get("one_connection") == "1"
 	cfg.Cameras = append(cfg.Cameras, cam)
 	return cfg.Validate()
 }
@@ -359,6 +364,12 @@ func cameraBlockText(cam config.Camera) string {
 	}
 	if cam.TalkGainDB != 0 {
 		fmt.Fprintf(&b, "talk_gain_db = %d\n", cam.TalkGainDB)
+	}
+	if cam.RecordTalk {
+		b.WriteString("record_talk = true\n")
+	}
+	if cam.OneConnection {
+		b.WriteString("one_connection = true\n")
 	}
 	return b.String()
 }

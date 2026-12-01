@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -92,6 +93,20 @@ type Camera struct {
 	// whatever it is set to. A tester found full scale overdrove an E1
 	// Zoom's speaker and -12 dB was clear and plenty loud.
 	TalkGainDB int `toml:"talk_gain_db"`
+
+	// RecordTalk saves the camera's sub stream, picture and sound, while
+	// someone talks through it from the page and for a few seconds after,
+	// to its Recordings (#55). The camera's own microphone hears its
+	// speaker, so the clip has both sides. Off unless set: it records a
+	// conversation.
+	RecordTalk bool `toml:"record_talk"`
+
+	// OneConnection runs all of the camera's streams over a single
+	// connection to it, the way an NVR's are, for a camera whose firmware
+	// allows only one at a time (#44: a D800 V2 on 3.1 reset every second
+	// login). Adding such a camera from the page sets it. Two cameras
+	// tested on 11-30 served main and sub at full rate on one connection.
+	OneConnection bool `toml:"one_connection"`
 }
 
 // Sleeps reports whether c is a battery camera, one that sleeps between
@@ -154,7 +169,40 @@ type Config struct {
 	FTP     *FTPConfig     `toml:"ftp"`
 	Events  *EventsConfig  `toml:"events"`
 	Clock   *ClockConfig   `toml:"clock"`
+	HomeKit *HomeKitConfig `toml:"homekit"`
 	Cameras []Camera       `toml:"camera"`
+}
+
+// HomeKitConfig puts the cameras in Apple's Home app (#32). The section
+// being there turns it on.
+type HomeKitConfig struct {
+	// Name is the bridge's name in the Home app; "reostream" when empty.
+	Name string
+	// Port is the HomeKit server's TCP port; 51827 when 0.
+	Port int
+	// Pin is the 8 digit setup code. Empty has reostream make one and
+	// keep it with the pairing keys.
+	Pin string
+}
+
+// homeKitWeakPins are the setup codes the HomeKit spec forbids.
+var homeKitWeakPins = map[string]bool{
+	"00000000": true, "11111111": true, "22222222": true, "33333333": true,
+	"44444444": true, "55555555": true, "66666666": true, "77777777": true,
+	"88888888": true, "99999999": true, "12345678": true, "87654321": true,
+}
+
+// ValidHomeKitPin reports whether pin is a setup code HomeKit accepts.
+func ValidHomeKitPin(pin string) bool {
+	if len(pin) != 8 || homeKitWeakPins[pin] {
+		return false
+	}
+	for _, r := range pin {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ClockConfig keeps the cameras' clocks right.
@@ -407,6 +455,15 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if h := c.HomeKit; h != nil {
+		if h.Pin != "" && !ValidHomeKitPin(strings.ReplaceAll(h.Pin, "-", "")) {
+			return fmt.Errorf("homekit: pin must be 8 digits, and not one HomeKit refuses such as 12345678 or all one digit")
+		}
+		if h.Port < 0 || h.Port > 65535 {
+			return fmt.Errorf("homekit: port %d is not a port", h.Port)
+		}
+	}
+
 	// An empty Cameras list is deliberately not rejected here: the loop
 	// below simply does not run, and Validate returns nil. A fresh install
 	// has no cameras configured yet and must still start, serve its setup
@@ -440,6 +497,15 @@ func (c *Config) Validate() error {
 		}
 		if g := cam.TalkGainDB; g < -12 || g > 12 || g%3 != 0 {
 			return fmt.Errorf("camera %q: talk_gain_db is %d; use -12 to 12 in steps of 3", cam.Name, g)
+		}
+		if cam.OneConnection && (cam.Sleeps() || cam.Channel != 0) {
+			return fmt.Errorf("camera %q: one_connection is for a camera on its own; a battery camera or one behind a recorder is handled already", cam.Name)
+		}
+		if cam.OneConnection && (slices.Contains(cam.Streams, "zoom") || slices.Contains(cam.Streams, "zoom_sub")) {
+			// A camera's own zoom lens is asked for the way a camera is,
+			// not the way a recorder's is, which a shared connection would
+			// do; no camera that needs one_connection has had a zoom lens.
+			return fmt.Errorf("camera %q: one_connection does not serve a zoom lens yet; leave zoom and zoom_sub out of streams", cam.Name)
 		}
 		if cam.AlwaysOn && !cam.Sleeps() {
 			return fmt.Errorf("camera %q: always_on is for a battery camera, one with a uid or battery = true", cam.Name)

@@ -24,6 +24,8 @@ type Camera struct {
 	Battery bool
 	// TalkGainDB is the camera's talk_gain_db.
 	TalkGainDB int
+	// RecordTalk is the camera's record_talk.
+	RecordTalk bool
 	// Rotate is the camera's rotate setting; nil leaves it to the camera.
 	Rotate *int
 }
@@ -65,7 +67,7 @@ func loadFleet(configPath string) ([]Camera, error) {
 			Name: c.Name, Address: c.Address,
 			Username: c.Username, Password: c.Password,
 			Channel: c.Channel, UID: c.UID, Battery: c.Battery,
-			TalkGainDB: c.TalkGainDB, Rotate: c.Rotate,
+			TalkGainDB: c.TalkGainDB, RecordTalk: c.RecordTalk, Rotate: c.Rotate,
 		})
 	}
 	return out, nil
