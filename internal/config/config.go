@@ -101,6 +101,13 @@ type Camera struct {
 	// conversation.
 	RecordTalk bool `toml:"record_talk"`
 
+	// HomeKitMain sends the main stream to the Home app's live view
+	// before the sub stream: sharper, at several times the bitrate, which
+	// a phone watching from away through a home hub may not keep up with.
+	// HomeKit plays only H.264, so an H.265 main stream still falls back
+	// to the sub stream.
+	HomeKitMain bool `toml:"homekit_main"`
+
 	// OneConnection runs all of the camera's streams over a single
 	// connection to it, the way an NVR's are, for a camera whose firmware
 	// allows only one at a time (#44: a D800 V2 on 3.1 reset every second

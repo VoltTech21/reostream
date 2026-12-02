@@ -3,7 +3,7 @@
 {{template "flash" .Flash}}
 <section>
 <div class="sec-head"><h2>Apple Home</h2></div>
-<p class="hint">Puts the cameras in Apple's Home app as one bridge: live video from each camera's sub stream, its still, and a motion sensor fed by the camera's own alerts. Battery cameras are left out, so viewing never wakes them. No sound yet.</p>
+<p class="hint">Puts the cameras in Apple's Home app as one bridge: live video and sound, talk, its still, and a motion sensor fed by the camera's own alerts. Battery cameras are left out, so viewing never wakes them.</p>
 <form method="post" action="{{base}}/settings/homekit">
 <label class="every"><input type="checkbox" name="on" value="1"{{if .Config}} checked{{end}}> Show the cameras in the Home app</label>
 <div class="events-row">
@@ -13,6 +13,17 @@
 <div class="buttonrow"><button type="submit">Save</button></div>
 </form>
 </section>
+{{if .Cameras}}
+<section>
+<div class="sec-head"><h2>Live view</h2></div>
+<p class="hint">Each camera's live view in the Home app uses its sub stream, which suits a phone screen and stays smooth when you watch from away through a home hub. Tick a camera to send its main stream instead: sharper, at several times the bitrate. HomeKit plays only H.264, so a camera whose main stream is H.265 keeps using its sub stream.</p>
+<form method="post" action="{{base}}/settings/homekit/cameras">
+{{range .Cameras}}{{if and .HasMain .HasSub}}<input type="hidden" name="cam" value="{{.Name}}">{{end}}
+<label class="every"><input type="checkbox" name="main" value="{{.Name}}"{{if .Main}} checked{{end}}{{if not (and .HasMain .HasSub)}} disabled{{end}}> {{.Name}}: main stream{{if not .HasMain}} <span class="hint">(no main stream set up)</span>{{else if not .HasSub}} <span class="hint">(main is its only stream)</span>{{end}}</label>
+{{end}}<div class="buttonrow"><button type="submit">Save</button></div>
+</form>
+</section>
+{{end}}
 {{if .Status.Err}}
 <section>
 <p class="hint bad">HomeKit could not start: {{.Status.Err}}</p>

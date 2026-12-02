@@ -3,6 +3,14 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.16
+
+Talking through a camera no longer brings your own voice back in Apple Home or on
+reostream's page, and long talks no longer stall after about 8 seconds. The log starts
+with reostream's version.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.16>
+
 ## 0.2.15
 
 Apple Home (HomeKit) gets the camera's sound and the talk button, and Reolink doorbells ring

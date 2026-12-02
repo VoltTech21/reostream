@@ -12,6 +12,8 @@ import (
 	"github.com/pion/rtcp"
 	pionrtp "github.com/pion/rtp"
 	"github.com/pion/srtp/v3"
+
+	mpcm "github.com/VoltTech21/reostream/internal/pcm"
 )
 
 // Sound in live view. The cameras send AAC-LC (16 kHz mono on the ones
@@ -231,10 +233,10 @@ func (a *audioOut) aac(adts []byte, send bool) error {
 		return nil
 	}
 	if a.dec.Channels() == 2 {
-		pcm = toMono(pcm)
+		pcm = mpcm.Mono(pcm)
 	}
 	if r := a.dec.SampleRate(); r != audioRate && r > 0 {
-		pcm = resample(pcm, r, audioRate)
+		pcm = mpcm.Resample(pcm, r, audioRate)
 	}
 	return a.addPCM(pcm, send)
 }
@@ -309,34 +311,4 @@ func (a *audioOut) senderReport(ntp uint64) {
 			a.conn.WriteToUDP(enc, a.peer)
 		}
 	}
-}
-
-func toMono(pcm []int16) []int16 {
-	out := make([]int16, len(pcm)/2)
-	for i := range out {
-		out[i] = int16((int32(pcm[2*i]) + int32(pcm[2*i+1])) / 2)
-	}
-	return out
-}
-
-// resample changes the rate by linear interpolation. It is only for a
-// camera whose sound is not 16 kHz, none so far; for speech going down it
-// is rough but intelligible, and going up it is plain.
-func resample(pcm []int16, from, to int) []int16 {
-	if len(pcm) == 0 || from == to {
-		return pcm
-	}
-	n := len(pcm) * to / from
-	out := make([]int16, n)
-	for i := range out {
-		pos := float64(i) * float64(from) / float64(to)
-		j := int(pos)
-		if j+1 >= len(pcm) {
-			out[i] = pcm[len(pcm)-1]
-			continue
-		}
-		f := pos - float64(j)
-		out[i] = int16(float64(pcm[j])*(1-f) + float64(pcm[j+1])*f)
-	}
-	return out
 }

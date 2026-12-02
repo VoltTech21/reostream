@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -167,5 +168,27 @@ func TestAFirstDoorbellPressMakesADoorbell(t *testing.T) {
 	}
 	if !loadDoorbells(dir)["door"] {
 		t.Fatal("a reset forgot the doorbell")
+	}
+}
+
+// homekit_main puts the main stream first, and a change of it is a change
+// the bridge rebuilds for.
+func TestHomeKitMainPutsTheMainStreamFirst(t *testing.T) {
+	c := config.Camera{Name: "door", Streams: []string{"main", "sub"}}
+	if got := liveStreams(c); !slices.Equal(got, []string{"sub", "main"}) {
+		t.Fatalf("default: %v", got)
+	}
+	cfg := &config.Config{HomeKit: &config.HomeKitConfig{}, Cameras: []config.Camera{c}}
+	before := managerKey(cfg)
+	c.HomeKitMain = true
+	if got := liveStreams(c); !slices.Equal(got, []string{"main", "sub"}) {
+		t.Fatalf("homekit_main: %v", got)
+	}
+	cfg.Cameras[0] = c
+	if managerKey(cfg) == before {
+		t.Fatal("homekit_main left the manager key unchanged")
+	}
+	if got := liveStreams(config.Camera{Streams: []string{"sub"}, HomeKitMain: true}); !slices.Equal(got, []string{"sub"}) {
+		t.Fatalf("no main stream: %v", got)
 	}
 }

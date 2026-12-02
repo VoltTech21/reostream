@@ -24,7 +24,8 @@ func TestRecorderURLsCoverBothOutputs(t *testing.T) {
 	if !strings.Contains(got.Frigate, "http://reostream:8560/driveway.ts") {
 		t.Fatalf("frigate block lacks the record stream:\n%s", got.Frigate)
 	}
-	if len(got.RTSP) != 1 || got.RTSP[0] != "rtsp://reostream:8561/driveway" {
+	// The stream, then the camera's sound as Opus for go2rtc's WebRTC.
+	if len(got.RTSP) != 2 || got.RTSP[0] != "rtsp://reostream:8561/driveway" || got.RTSP[1] != "rtsp://reostream:8561/driveway_opus" {
 		t.Fatalf("rtsp urls are %v", got.RTSP)
 	}
 }
@@ -43,7 +44,7 @@ func TestRecorderURLsBracketALiteralIPv6Host(t *testing.T) {
 	if !strings.Contains(got.Frigate, "http://[fe80::1]:8560/a.ts") {
 		t.Fatalf("frigate block does not bracket the IPv6 host:\n%s", got.Frigate)
 	}
-	if len(got.RTSP) != 1 || got.RTSP[0] != "rtsp://[fe80::1]:8561/a" {
+	if len(got.RTSP) != 2 || got.RTSP[0] != "rtsp://[fe80::1]:8561/a" || got.RTSP[1] != "rtsp://[fe80::1]:8561/a_opus" {
 		t.Fatalf("rtsp urls are %v, want the IPv6 host bracketed", got.RTSP)
 	}
 }
@@ -111,7 +112,7 @@ func TestRecorderURLsResolveAndEscapeTheLogin(t *testing.T) {
 		Cameras: []config.Camera{{Name: "a", Address: "x", Streams: []string{"main"}, RTSP: []string{"main"}}},
 	}
 	got := recorderURLs(cfg, "host")
-	if len(got.RTSP) != 1 || got.RTSP[0] != "rtsp://frigate:p%40ss%2Fword@host:8561/a" {
+	if len(got.RTSP) != 2 || got.RTSP[0] != "rtsp://frigate:p%40ss%2Fword@host:8561/a" || got.RTSP[1] != "rtsp://frigate:p%40ss%2Fword@host:8561/a_opus" {
 		t.Fatalf("rtsp urls are %v", got.RTSP)
 	}
 	if got.LoginPassword != "p@ss/word" {

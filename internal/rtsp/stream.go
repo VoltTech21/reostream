@@ -177,6 +177,16 @@ type Stream struct {
 	realWall    time.Time
 	held        uint32
 	holdRunning bool
+
+	// opusOnly is an Opus path (see opus.go): the camera's sound alone, as
+	// Opus, and no video.
+	opusOnly   bool
+	opus       *opusState
+	opusMainAt time.Time // when the main stream last fed it sound
+	// opusMu serializes the encoding: main and sub run on their own
+	// goroutines, and both can get past the choice in OpusFeed.Frame at
+	// the moment one takes over from the other.
+	opusMu sync.Mutex
 }
 
 // SetTalker gives the stream a way to reach its camera's speaker.
@@ -362,6 +372,10 @@ func (s *Stream) close() {
 // not block: anything slow here stalls the read loop the media watchdog is
 // watching, and a stalled read loop looks like a failing camera.
 func (s *Stream) Frame(f baichuan.Frame) {
+	if s.opusOnly {
+		s.opusFrame(f)
+		return
+	}
 	switch f.Kind {
 	case baichuan.FrameIFrame, baichuan.FramePFrame:
 		s.noteRealVideo(f)

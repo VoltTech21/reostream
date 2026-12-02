@@ -174,14 +174,32 @@ func originMatches(r *http.Request) bool {
 // arrive addressed to the add-on's internal address, so the host Home
 // Assistant was reached on is taken from X-Forwarded-Host instead -- only
 // there, where the header is known to come from the Supervisor.
+//
+// A name there is often a reverse proxy or Nabu Casa domain that forwards
+// Home Assistant's own port and nothing else, so a recorder URL on it times
+// out (Reddit, 12-02: Generic Camera against a proxy domain). The add-on
+// runs on the host's network, so the host's LAN address is named instead;
+// an address typed into the browser is kept as it is.
 func pageHost(r *http.Request) string {
 	if viaIngress(r) {
 		if h, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Host"), ","); strings.TrimSpace(h) != "" {
-			return hostOnly(strings.TrimSpace(h))
+			h = hostOnly(strings.TrimSpace(h))
+			if net.ParseIP(h) != nil {
+				return h
+			}
+			if ip := lanAddr(); ip != nil {
+				return ip.String()
+			}
+			return h
 		}
 	}
 	return hostOnly(r.Host)
 }
+
+// lanAddr is this host's address on its default route. 192.0.2.1 is a
+// documentation address: the dial only reads the routing table and sends
+// nothing. A variable so tests can pin it.
+var lanAddr = func() net.IP { return routeAddr("192.0.2.1") }
 
 // at puts the request's prefix on a root path, and leaves anything else --
 // an absolute URL such as a -stream-base tile, a relative path, "" --

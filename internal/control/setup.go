@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/VoltTech21/reostream/internal/config"
@@ -156,6 +157,11 @@ func recorderURLs(cfg *config.Config, host string) RecorderURLs {
 					out.StreamRTSP[cam.Name] = map[string]string{}
 				}
 				out.StreamRTSP[cam.Name][s] = u
+			}
+			// The camera's sound as Opus, for go2rtc's WebRTC live view in
+			// place of an ffmpeg transcode; served whenever main or sub is.
+			if slices.Contains(cam.RTSP, "main") || slices.Contains(cam.RTSP, "sub") {
+				out.RTSP = append(out.RTSP, fmt.Sprintf("rtsp://%s%s/%s_opus", login, rtspBase, cam.Name))
 			}
 		}
 	}

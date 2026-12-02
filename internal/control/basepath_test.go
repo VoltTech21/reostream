@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -404,5 +405,32 @@ func TestIngressClaimsAnUnclaimedInstall(t *testing.T) {
 	}
 	if !s.authNow().Check("a brand new passphrase") {
 		t.Fatal("the password set through ingress is not the one the page now asks for")
+	}
+}
+
+func TestIngressStreamHostIsTheLANAddressForANamedHost(t *testing.T) {
+	old := lanAddr
+	lanAddr = func() net.IP { return net.IPv4(192, 168, 1, 20) }
+	t.Cleanup(func() { lanAddr = old })
+
+	for fwd, want := range map[string]string{
+		"ha.example.com":           "192.168.1.20",
+		"homeassistant.local:8123": "192.168.1.20",
+		"192.168.1.5:8123":         "192.168.1.5",
+		"[fd00::5]:8123":           "fd00::5",
+	} {
+		r := httptest.NewRequest("GET", "/cameras", nil)
+		r.Header.Set("X-Forwarded-Host", fwd)
+		r = r.WithContext(context.WithValue(r.Context(), ingressKey{}, true))
+		if got := pageHost(r); got != want {
+			t.Errorf("forwarded %q: stream host %q, want %q", fwd, got, want)
+		}
+	}
+
+	// Not behind ingress, the host the browser used is kept, name or not.
+	r := httptest.NewRequest("GET", "/cameras", nil)
+	r.Host = "nvr.example.com:8562"
+	if got := pageHost(r); got != "nvr.example.com" {
+		t.Errorf("direct request: stream host %q, want nvr.example.com", got)
 	}
 }

@@ -297,6 +297,12 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		}
 		rs := rtspSrv.Add(path)
 		rs.SetTalker(cameraTalker{name: camera, sup: sup})
+		// The camera's sound as Opus on <camera>_opus, for go2rtc's
+		// WebRTC live view in place of an ffmpeg transcode, from main or
+		// sub, whichever is served (main preferred; see Stream.OpusFeed).
+		if st == "main" || st == "sub" {
+			return multiSink{rs, fs, rtspSrv.AddOpus(rtsp.Path(camera, "opus")).OpusFeed(st == "main")}
+		}
 		// hold_picture (#13): a battery camera has its presence stream
 		// for this instead.
 		go rs.Hold(supCtx, func() bool {

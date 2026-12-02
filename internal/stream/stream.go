@@ -362,8 +362,10 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 
 	d := baichuan.NewDepacketizer()
 	// waitKey drops P frames after a lost video packet until a keyframe
-	// arrives (see Depacketizer.TakeGap).
-	waitKey := false
+	// arrives (see Depacketizer.TakeGap). A reader joining a recorder's
+	// stream another reader already has starts at a packet, not a
+	// keyframe (see Shared.demux), so it starts out waiting.
+	waitKey := sub != nil
 	var mux *ts.Muxer
 	var reportedDroppedAudio int
 	// Frames whose timestamp was held because the camera's time went
@@ -397,7 +399,7 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 				// A battery camera paired to a Home Hub looks just like
 				// this while it sleeps, and is retried, and so woken, in a
 				// loop until it is marked one (#43).
-				if askedMobile && !gotVideo {
+				if _, worked := zoomSubMobile.Load(cfg.Name); askedMobile && !gotVideo && !worked {
 					useZoomSubOnExtern(cfg.Name)
 					return fmt.Errorf("stream: %s: no video frame in %s: the recorder sends no Fluent stream (mobileStream) for the second lens; zoom_sub reads the zoom picture from now on", cfg.Name, mediaTimeout)
 				}
@@ -459,6 +461,9 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 						lastMedia = time.Now()
 						if !gotVideo && streaming {
 							conn.SetIdleTimeout(streamingIdleTimeout)
+						}
+						if askedMobile && !gotVideo {
+							zoomSubMobile.Store(cfg.Name, true)
 						}
 						gotVideo = true
 						if mux == nil {
@@ -673,6 +678,13 @@ func zoomSubOnExtern(name string) bool {
 }
 
 func useZoomSubOnExtern(name string) { zoomSubExtern.Store(name, true) }
+
+// zoomSubMobile holds the cameras whose recorder has sent zoom_sub video on
+// mobileStream. A later attempt with nothing is the recorder pausing the
+// channel, not one without a Fluent stream: an RLN36 paused a whole
+// channel for a minute, and zoom_sub was moved to the zoom picture for
+// good (#31).
+var zoomSubMobile sync.Map
 
 // isZoom reports whether stream is one of the zoom lens's two streams.
 func isZoom(stream string) bool {

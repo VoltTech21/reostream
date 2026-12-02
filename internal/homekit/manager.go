@@ -121,10 +121,14 @@ func reportsMotion(c config.Camera) bool {
 // liveStreams are the streams a camera's live view may send, in order: its
 // sub stream when it runs one, which is what a phone screen needs and far
 // lighter on Wi-Fi, then its main stream, for a camera with no sub stream
-// or an H.265 one.
+// or an H.265 one. homekit_main puts main first.
 func liveStreams(c config.Camera) []string {
+	order := []string{"sub", "main"}
+	if c.HomeKitMain {
+		order = []string{"main", "sub"}
+	}
 	var out []string
-	for _, st := range []string{"sub", "main"} {
+	for _, st := range order {
 		if slices.Contains(c.Streams, st) {
 			out = append(out, st)
 		}

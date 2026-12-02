@@ -157,6 +157,7 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 		cam.TalkGainDB = existing.TalkGainDB
 		cam.RecordTalk = existing.RecordTalk
 		cam.OneConnection = existing.OneConnection
+		cam.HomeKitMain = existing.HomeKitMain
 		cfg.Cameras[i] = cam
 		// cfg.Validate: the daemon's own validation runs over the whole
 		// config, so a form submission is held to exactly the rules
@@ -370,6 +371,9 @@ func cameraBlockText(cam config.Camera) string {
 	}
 	if cam.OneConnection {
 		b.WriteString("one_connection = true\n")
+	}
+	if cam.HomeKitMain {
+		b.WriteString("homekit_main = true\n")
 	}
 	return b.String()
 }

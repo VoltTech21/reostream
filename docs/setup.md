@@ -398,6 +398,27 @@ streams that camera does serve and how to turn the missing one on. A stream that
 has had no video from the camera yet (both main slots in use elsewhere, say) is listed with
 "(no video yet)", and asking for it says so instead.
 
+### Sound for browsers (Opus)
+
+Browsers' live view (WebRTC, which go2rtc and Frigate use) plays Opus, not the AAC the cameras
+send. For each camera with its main or sub stream on RTSP, reostream also serves
+`rtsp://<host>:8561/<camera>_opus`: the camera's sound alone, as Opus. Add it to the camera's
+go2rtc stream beside the video:
+
+```yaml
+go2rtc:
+  streams:
+    driveway:
+      - rtsp://reostream:8561/driveway
+      - rtsp://reostream:8561/driveway_opus
+```
+
+go2rtc connects to it only when a viewer needs Opus, and reostream encodes only while someone
+reads it, about 2% of a desktop core or 6% of a Raspberry Pi 4 core per camera. It replaces
+the `ffmpeg:driveway#audio=opus` line, which ran an ffmpeg process per camera for the same job.
+The streams Frigate records are unchanged. Behind an `[rtsp]` login, give go2rtc the login in
+this URL too.
+
 ### A login for the streams
 
 By default anyone who can reach ports 8560 and 8561 can watch. To ask for a login, add one
@@ -589,8 +610,12 @@ Each camera has:
 
 - live video and sound from its sub stream (its main stream if it runs no sub). The
   video is passed through as the camera sends it: the Home app asks for a size and
-  bitrate, and the sub stream goes as it is, which is what a phone screen needs. The
-  sound is turned into Opus, which HomeKit needs, inside reostream.
+  bitrate, and the sub stream goes as it is, which is what a phone screen needs and stays
+  smooth when you watch from away through a home hub. For a sharper picture, tick the
+  camera under **Live view** on Settings > HomeKit (`homekit_main = true` in its
+  `[[camera]]` block) and it sends its main stream instead, at several times the bitrate;
+  an H.265 main stream still falls back to the sub stream. The sound is turned into Opus,
+  which HomeKit needs, inside reostream.
 - the tile's picture, the camera's own snapshot.
 - a doorbell, for a Reolink doorbell: a press rings in the Home app, with a notification
   carrying the camera's picture and a chime on HomePods. Nothing says which cameras are

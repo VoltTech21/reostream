@@ -3,6 +3,7 @@ package baichuan_test
 import (
 	"context"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -146,26 +147,22 @@ func TestPoolOpensAnotherConnectionWhenOneIsFull(t *testing.T) {
 
 // Two readers of the same stream (a TrackMix's main and zoom behind an NVR)
 // get one preview. The second, joining partway through, is handed the
-// stream's picture size first and then starts on a keyframe.
-func TestPoolAsksForAStreamOnceAndJoinsAtAKeyframe(t *testing.T) {
+// stream's picture size first and then starts at a packet, from which its
+// own depacketizer finds a keyframe (#31: waiting for a message that opens
+// with a keyframe can wait for good).
+func TestPoolAsksForAStreamOnceAndJoinsAtAPacket(t *testing.T) {
 	nvr := fakenvr.New(t, h265Capture(t))
 	p := baichuan.NewPool()
 	first := openSub(t, p, nvr.Addr(), 1, baichuan.StreamMain)
 	frames(t, first, 1, baichuan.StreamMain, 3)
 	second := openSub(t, p, nvr.Addr(), 1, baichuan.StreamMain)
 
-	got := frames(t, second, 1, baichuan.StreamMain, 5)
-	var video []baichuan.FrameKind
-	for _, k := range got {
-		if k == baichuan.FrameIFrame || k == baichuan.FramePFrame {
-			video = append(video, k)
-		}
-	}
+	got := frames(t, second, 1, baichuan.StreamMain, 120)
 	if got[0] != baichuan.FrameInfo {
 		t.Errorf("joining reader's first packet = %v, want the info packet", got[0])
 	}
-	if video[0] != baichuan.FrameIFrame {
-		t.Errorf("joining reader's first frame = %v, want a keyframe", video[0])
+	if !slices.Contains(got, baichuan.FrameIFrame) {
+		t.Errorf("joining reader saw no keyframe in %d packets", len(got))
 	}
 	if n := len(nvr.Starts()); n != 1 {
 		t.Fatalf("recorder was asked for the same stream %d times, want once", n)

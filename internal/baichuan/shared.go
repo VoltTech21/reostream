@@ -356,20 +356,25 @@ func (s *Shared) demux() {
 			mm := m
 			p.info = &mm
 		}
-		keyframe := m.StartsPacket && match(m.Payload, magicIFrame)
 		var to []*Sub
 		for r := range p.readers {
 			switch {
 			case r.synced:
 			case len(m.Payload) == 0 || isInfo:
 				// A status reply, or the picture size: a reader still
-				// waiting for a keyframe wants both.
-			case keyframe:
+				// waiting to start wants both.
+			case m.StartsPacket:
+				// A reader that joined partway through a packet starts
+				// at the next one, and its own depacketizer skips to a
+				// keyframe. Waiting here for a message that opens with
+				// one never ends on a device that packs packets into a
+				// message, audio before the keyframe, as the #23 camera
+				// does. zoom_sub joining zoom's picture behind an RLN36
+				// got nothing for 15 hours while zoom streamed (#31); no
+				// capture says that recorder packs, but a joiner should
+				// not depend on it.
 				r.synced = true
 			default:
-				// A reader that joined partway through a picture
-				// waits for the next keyframe, so it never starts on a
-				// frame that refers to one it did not see.
 				continue
 			}
 			to = append(to, r)

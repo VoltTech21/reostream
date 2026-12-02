@@ -39,9 +39,12 @@ func postHomeKit(s *Server, path, form string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
-	if strings.HasSuffix(path, "/reset") {
+	switch {
+	case strings.HasSuffix(path, "/reset"):
 		s.serveHomeKitReset(w, req)
-	} else {
+	case strings.HasSuffix(path, "/cameras"):
+		s.saveHomeKitCameras(w, req)
+	default:
 		s.saveHomeKitPage(w, req)
 	}
 	return w
@@ -112,4 +115,49 @@ func mustRead(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// The live view list sets homekit_main per camera: ticked on, unticked
+// off, and a camera the form did not show is left as it is.
+func TestTheHomeKitPageSetsMainStreamPerCamera(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cams := ""
+	for i, n := range []string{"door", "yard", "shed"} {
+		cams += "\n[[camera]]\nname = \"" + n + "\"\naddress = \"192.0.2." + string(rune('1'+i)) + "\"\nusername = \"admin\"\nstreams = [\"main\", \"sub\"]\n"
+	}
+	cams += "homekit_main = true\n" // shed
+	os.WriteFile(path, []byte("listen = \"0.0.0.0:8560\"\n\n[control]\nlisten = \"0.0.0.0:8562\"\nallow_no_password = true\n\n[homekit]\n"+cams), 0o600)
+	s := newTestServer(t, noCamera(Options{ConfigPath: path, AllowNoPassword: true}))
+	hk := &fakeHomeKit{}
+	s.SetHomeKit(hk)
+	t.Cleanup(func() {
+		s.SetAlertListener(nil)
+		s.syncRelay()
+	})
+
+	w := httptest.NewRecorder()
+	s.serveHomeKitPage(w, httptest.NewRequest(http.MethodGet, "/settings/homekit", nil))
+	if body := w.Body.String(); !strings.Contains(body, `name="main" value="shed" checked`) || strings.Contains(body, `value="door" checked`) {
+		t.Fatalf("the list does not show homekit_main:\n%s", body)
+	}
+
+	postHomeKit(s, "/settings/homekit/cameras", "cam=door&cam=yard&main=door")
+	cfg, err := config.LoadRaw(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, c := range cfg.Cameras {
+		got[c.Name] = c.HomeKitMain
+	}
+	if !got["door"] || got["yard"] || !got["shed"] {
+		t.Fatalf("after save: %v", got)
+	}
+	postHomeKit(s, "/settings/homekit/cameras", "cam=door&cam=shed")
+	cfg, _ = config.LoadRaw(path)
+	for _, c := range cfg.Cameras {
+		if c.HomeKitMain {
+			t.Fatalf("%s still has homekit_main after unticking", c.Name)
+		}
+	}
 }

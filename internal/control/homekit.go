@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -70,6 +71,15 @@ type homeKitPage struct {
 	Config  bool // the config has a [homekit] section
 	QR      template.HTML
 	Default int
+	Cameras []homeKitCamera
+}
+
+// homeKitCamera is one camera's row in the live view list.
+type homeKitCamera struct {
+	Name    string
+	HasMain bool // runs a main stream, so there is a choice
+	HasSub  bool
+	Main    bool // homekit_main
 }
 
 func (s *Server) serveHomeKitPage(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +87,15 @@ func (s *Server) serveHomeKitPage(w http.ResponseWriter, r *http.Request) {
 	if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil && cfg.HomeKit != nil {
 		page.Config = true
 		page.Name, page.Port = cfg.HomeKit.Name, cfg.HomeKit.Port
+		for _, c := range cfg.Cameras {
+			if c.Sleeps() {
+				continue
+			}
+			page.Cameras = append(page.Cameras, homeKitCamera{
+				Name: c.Name, Main: c.HomeKitMain,
+				HasMain: slices.Contains(c.Streams, "main"), HasSub: slices.Contains(c.Streams, "sub"),
+			})
+		}
 	}
 	if hk := s.homeKit(); hk != nil {
 		page.Status = hk.Status()
@@ -128,6 +147,46 @@ func (s *Server) saveHomeKitPage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.syncHomeKit()
 		s.setFlash(w, r, Flash{Outcome: "confirmed", Message: "Saved"})
+	}
+	http.Redirect(w, r, "/settings/homekit", http.StatusSeeOther)
+}
+
+// saveHomeKitCameras sets each listed camera's homekit_main from its box.
+// The form lists every camera it showed in "cam", so one left unticked is
+// turned off and one added since the page loaded is left alone.
+func (s *Server) saveHomeKitCameras(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	shown, main := r.Form["cam"], r.Form["main"]
+	text, err := loadRawConfig(s.opts.ConfigPath)
+	var cfg *config.Config
+	if err == nil {
+		cfg, err = config.LoadRaw(s.opts.ConfigPath)
+	}
+	changed := false
+	if err == nil {
+		for _, cam := range cfg.Cameras {
+			if !slices.Contains(shown, cam.Name) {
+				continue
+			}
+			want := slices.Contains(main, cam.Name)
+			if cam.HomeKitMain == want {
+				continue
+			}
+			cam.HomeKitMain = want
+			if text, err = upsertCameraBlock(text, cam); err != nil {
+				break
+			}
+			changed = true
+		}
+	}
+	if err == nil && changed {
+		_, err = s.writeAndApply(text)
+	}
+	if err != nil {
+		s.setFlash(w, r, Flash{Outcome: "refused", Message: "Not saved: " + err.Error()})
+	} else {
+		s.syncHomeKit()
+		s.setFlash(w, r, Flash{Outcome: "confirmed", Message: "Saved. Close and reopen a camera in the Home app to see the change."})
 	}
 	http.Redirect(w, r, "/settings/homekit", http.StatusSeeOther)
 }
