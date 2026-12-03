@@ -444,7 +444,7 @@ func (s *Server) listenBackChannel(ss *gortsplib.ServerSession, st *Stream) {
 	s.mu.Unlock()
 	for _, f := range back.Formats {
 		switch f.(type) {
-		case *format.G711, *format.LPCM:
+		case *format.G711, *format.LPCM, *format.Opus:
 		default:
 			continue
 		}

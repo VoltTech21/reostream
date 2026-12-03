@@ -76,6 +76,10 @@ type Options struct {
 	// TalkSound gives silence while a talk session is open on a camera;
 	// nil plays the stream's sound throughout.
 	TalkSound TalkSound
+	// TalkReturn gives a camera's own sound during talk with the talker's
+	// echo silenced, played in place of the stream's; nil, or a camera
+	// that sends none, keeps the stream's sound faded by TalkSound.
+	TalkReturn TalkReturn
 }
 
 // Bridge is a running HomeKit bridge.
@@ -156,7 +160,7 @@ func New(opts Options) (*Bridge, error) {
 			return nil, err
 		}
 		b.byAid[cam.Id] = c.Name
-		b.live = append(b.live, attachLive(cam, c.Name, opts.Feed, opts.Talk, opts.TalkSound))
+		b.live = append(b.live, attachLive(cam, c.Name, opts.Feed, opts.Talk, opts.TalkSound, opts.TalkReturn))
 		// The Home app shows its talk button only for a camera with a
 		// speaker service. Whether the camera has a speaker is known only
 		// once it is connected, after the bridge is built, so every camera

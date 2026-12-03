@@ -301,7 +301,15 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		// WebRTC live view in place of an ffmpeg transcode, from main or
 		// sub, whichever is served (main preferred; see Stream.OpusFeed).
 		if st == "main" || st == "sub" {
-			return multiSink{rs, fs, rtspSrv.AddOpus(rtsp.Path(camera, "opus")).OpusFeed(st == "main")}
+			op := rtspSrv.AddOpus(rtsp.Path(camera, "opus"))
+			// Only ever read live, so the talker's own voice coming
+			// back is kept out of it (#64): during talk it plays the
+			// camera's talk return, silenced where the speaker played
+			// (talk.LiveReturn), or for a camera without one, the
+			// stream's sound muted over the echo (talk.LiveMute).
+			op.SetMute(func(pcm []int16, at time.Time) bool { return talk.LiveMute(camera, pcm, at) })
+			op.SetTalkReturn(func() (<-chan []int16, func()) { return talk.LiveReturn(camera) })
+			return multiSink{rs, fs, op.OpusFeed(st == "main")}
 		}
 		// hold_picture (#13): a battery camera has its presence stream
 		// for this instead.
@@ -434,7 +442,8 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		Talk: func(ctx context.Context, camera string) (homekit.TalkSession, error) {
 			return cameraTalker{name: camera, sup: sup}.Open(ctx)
 		},
-		TalkSound: talk.Listen,
+		TalkSound:  talk.Listen,
+		TalkReturn: talk.LiveReturn,
 	}
 	if ctl != nil {
 		hkOpts.Snap = ctl.Snap

@@ -3,6 +3,17 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.17
+
+Each camera's sound is available as Opus at `<camera>_opus` for go2rtc's WebRTC, so
+Frigate's live view no longer needs an ffmpeg per camera for sound. Apple Home can show a
+camera's main stream for a sharper live view. Stream links on the page now use the Home
+Assistant host's address instead of a proxy or Nabu Casa domain, which only forwards Home
+Assistant itself. A dual-lens camera's zoom_sub behind an NVR no longer goes dark after
+the NVR pauses its channel.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.17>
+
 ## 0.2.16
 
 Talking through a camera no longer brings your own voice back in Apple Home or on

@@ -415,8 +415,9 @@ go2rtc:
 
 go2rtc connects to it only when a viewer needs Opus, and reostream encodes only while someone
 reads it, about 2% of a desktop core or 6% of a Raspberry Pi 4 core per camera. It replaces
-the `ffmpeg:driveway#audio=opus` line, which ran an ffmpeg process per camera for the same job.
-The streams Frigate records are unchanged. Behind an `[rtsp]` login, give go2rtc the login in
+the `ffmpeg:driveway#audio=opus` line, which ran an ffmpeg process per camera for the same job,
+and unlike that line it keeps the talker's own voice out of the live view while they talk
+through the camera (see Two-way audio). The streams Frigate records are unchanged. Behind an `[rtsp]` login, give go2rtc the login in
 this URL too.
 
 ### A login for the streams
@@ -467,21 +468,34 @@ extension ONVIF defines for two-way audio), so Frigate's talk button works throu
 with no extra config: no third stream, and nothing in Frigate's `onvif:` section, which is
 for PTZ and autotracking and unrelated to this. Talk needs Frigate's WebRTC live view, as
 it does for any camera. Only clients that ask for a back channel see it; ffmpeg and other
-players get the same streams as before.
+players get the same streams as before. A browser sends its microphone as Opus, wideband,
+and reostream plays it at the camera's own 16 kHz talk rate, the same as the Reolink app
+sends; a client that cannot send Opus falls back to G.711, at telephone quality.
 
 reostream checks the camera's own hardware report before offering it. A camera without
 a speaker never gets a back channel, because one that is sent a talk session anyway
 breaks talk until it reboots. Speech is sent to the camera over its own connection,
 opened when audio starts and closed a few seconds after it stops.
 
-The camera's microphone hears its own speaker, so a viewer of the stream hears the talker
-come back about a second later. In Frigate's live view that echo stays: the stream Frigate
-plays is the one it records, and recordings keep both sides. reostream's page and the Home
-app are only ever live, so they mute while someone talks: the page's player while its Talk
-button is held and 2.5 s after, the Home app from the talker's first word until about a
-second after their last. A camera also pauses its own sound for under a second when a
-talk session opens and when it closes, which the Home app keeps out of a conversation by
-holding its talk session open until 20 s after the last word.
+The camera's microphone hears its own speaker, so the talker's voice comes back in the
+camera's sound about a second later. Live views keep it out. While a talk session is open,
+the camera sends a copy of its microphone alongside what its speaker is playing, and
+`<camera>_opus` (the sound go2rtc gives Frigate's WebRTC live view) and the Home app play
+that copy instead of the stream's sound, silenced exactly where the speaker is playing. The
+talker never hears themselves, and the person at the camera is heard between their
+sentences. A camera that sends no such copy gets the stream's sound muted over the echo
+instead. reostream's page mutes its player while its Talk button is held and 2.5 s after.
+
+The streams Frigate records keep both sides, as the camera's own recordings do. Frigate's
+live view gets the echo kept out only through the `_opus` line (see Sound for browsers);
+with the older `ffmpeg:<camera>#audio=opus` line, go2rtc makes its own Opus from the
+recorded stream and the talker still hears themselves.
+
+During talk the camera's sound comes from its raw microphone, before the camera's own
+level control, so it can sound louder than the stream until talk ends. A camera also
+pauses its stream's sound for under a second when a talk session opens and when it
+closes; the copy played during talk does not, and the Home app keeps the pauses out of a
+conversation by holding its talk session open until 20 s after the last word.
 
 Talk gain turns speech up or down before it reaches the speaker, for the page's hold to
 talk and the back channel alike: -12 to +12 dB in steps of 3, set on the camera's Settings >

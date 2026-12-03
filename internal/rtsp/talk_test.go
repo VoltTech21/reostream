@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/g711"
+	"github.com/darui3018823/opus"
+	"github.com/pion/rtp"
 )
 
 // fakeTalker stands in for a camera's speaker and records what reached it.
@@ -352,25 +355,105 @@ func TestBackChannelTakes16kPCM(t *testing.T) {
 }
 
 // go2rtc (and so Frigate's talk button) uses only the first format of an
-// RTSP back channel and cannot send L16 (AlexxIT/go2rtc#696), so G.711 has
-// to lead or the mic disappears (#50). L16 stays offered after it for
-// clients that pick a format themselves.
-func TestBackChannelLeadsWithG711(t *testing.T) {
+// RTSP back channel, and the browser sends that format itself: Opus leads,
+// wideband. G.711 follows for clients that cannot send Opus, and L16 last
+// for clients that pick a format themselves; go2rtc cannot send L16
+// (AlexxIT/go2rtc#696), so with it in front the mic disappeared (#50).
+func TestBackChannelLeadsWithOpus(t *testing.T) {
 	m := backChannelMedia()
-	g, ok := m.Formats[0].(*format.G711)
-	if !ok || !g.MULaw || g.PayloadTyp != 0 {
-		t.Fatalf("first back channel format is %T %+v, want G.711 mu-law PT 0", m.Formats[0], m.Formats[0])
+	if _, ok := m.Formats[0].(*format.Opus); !ok {
+		t.Fatalf("first back channel format is %T, want Opus", m.Formats[0])
 	}
-	if g, ok := m.Formats[1].(*format.G711); !ok || g.MULaw || g.PayloadTyp != 8 {
-		t.Fatalf("second back channel format is %T, want G.711 A-law PT 8", m.Formats[1])
+	if g, ok := m.Formats[1].(*format.G711); !ok || !g.MULaw || g.PayloadTyp != 0 {
+		t.Fatalf("second back channel format is %T, want G.711 mu-law PT 0", m.Formats[1])
 	}
-	var l16 bool
-	for _, f := range m.Formats {
-		if _, ok := f.(*format.LPCM); ok {
-			l16 = true
+	if g, ok := m.Formats[2].(*format.G711); !ok || g.MULaw || g.PayloadTyp != 8 {
+		t.Fatalf("third back channel format is %T, want G.711 A-law PT 8", m.Formats[2])
+	}
+	if _, ok := m.Formats[len(m.Formats)-1].(*format.LPCM); !ok {
+		t.Fatal("16 kHz L16 is no longer offered last")
+	}
+}
+
+// Opus on the back channel reaches the camera at its own 16 kHz, with the
+// speech's highs: a 5 kHz tone, which 8 kHz G.711 cannot carry, arrives.
+func TestBackChannelTakesOpus(t *testing.T) {
+	frames := captureFrames(t)
+	srv, st := serverWithStream(t, "cam")
+	ft := &fakeTalker{}
+	st.SetTalker(ft)
+	st.SetSpeaker(true)
+	feedUntilReady(t, st, frames)
+
+	c, desc := describeWith(t, srv.Addr(), "cam", true)
+	var medi *description.Media
+	var of *format.Opus
+	for _, m := range desc.Medias {
+		if !m.IsBackChannel {
+			continue
+		}
+		if f, ok := m.Formats[0].(*format.Opus); ok {
+			medi, of = m, f
 		}
 	}
-	if !l16 {
-		t.Fatal("16 kHz L16 is no longer offered")
+	if medi == nil {
+		t.Fatal("no Opus back channel offered")
 	}
+	if err := c.SetupAll(desc.BaseURL, desc.Medias); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if _, err := c.Play(nil); err != nil {
+		t.Fatalf("play: %v", err)
+	}
+	// What a browser sends: 20 ms Opus packets of 48 kHz stereo.
+	enc, err := opus.NewEncoder(48000, 2, opus.ApplicationVOIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm := make([]int16, 960*2)
+	for i := 0; i < 960; i++ {
+		v := int16(8000 * math.Sin(2*math.Pi*5000*float64(i)/48000))
+		pcm[2*i], pcm[2*i+1] = v, v
+	}
+	for i := range 25 {
+		payload, err := enc.Encode(pcm, 960)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: of.PayloadTyp, SequenceNumber: uint16(i), Timestamp: uint32(i * 960), Marker: true}, Payload: payload}
+		if err := c.WritePacketRTP(medi, p); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, n, _, _ := ft.snapshot(); n >= 25*320 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, _, n, rates, _ := ft.snapshot()
+	if n < 25*320 {
+		t.Fatalf("camera saw %d samples, want %d", n, 25*320)
+	}
+	if !rates[16000] || len(rates) != 1 {
+		t.Errorf("rates %v, want only 16000", rates)
+	}
+	if lvl := ft.level(); lvl < 2000 {
+		t.Errorf("the 5 kHz tone arrived at RMS %.0f; it should come through", lvl)
+	}
+}
+
+// level is the RMS of what the camera was sent, past the decoder's first
+// packets.
+func (f *fakeTalker) level() float64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x := f.samples[min(len(f.samples), 1600):]
+	var sum float64
+	for _, v := range x {
+		sum += float64(v) * float64(v)
+	}
+	return math.Sqrt(sum / float64(max(len(x), 1)))
 }

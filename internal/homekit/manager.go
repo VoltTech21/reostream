@@ -28,6 +28,8 @@ type ManagerOptions struct {
 	Talk Talker
 	// TalkSound gives silence while a talk session is open on a camera.
 	TalkSound TalkSound
+	// TalkReturn gives a camera's own sound during talk, echo removed.
+	TalkReturn TalkReturn
 }
 
 // Manager runs the bridge the config asks for, and builds it again when
@@ -155,7 +157,7 @@ func (m *Manager) start() error {
 	}
 	opts := Options{
 		Dir: m.opts.Dir, Name: hk.Name, Port: hk.Port, Pin: hk.Pin,
-		Version: m.opts.Version, Cameras: cams, Snap: m.opts.Snap, Talk: m.opts.Talk, TalkSound: m.opts.TalkSound,
+		Version: m.opts.Version, Cameras: cams, Snap: m.opts.Snap, Talk: m.opts.Talk, TalkSound: m.opts.TalkSound, TalkReturn: m.opts.TalkReturn,
 	}
 	if sub := m.opts.Subscribe; sub != nil {
 		opts.Feed = func(camera string, choice int) (<-chan []byte, func(), bool) {

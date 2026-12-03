@@ -84,7 +84,8 @@ cameras:
 The `_opus` line is optional; it gives browsers and apps audio in live view. It is the
 camera's sound as Opus, which WebRTC needs, made by reostream only while someone is watching,
 in place of the `ffmpeg:driveway#audio=opus` line go2rtc setups usually carry (an ffmpeg
-process per camera). An existing ffmpeg line keeps working.
+process per camera). It also keeps your own voice out of the live view while you talk
+through the camera, which the ffmpeg line cannot. An existing ffmpeg line keeps working.
 
 Name the go2rtc stream exactly like the Frigate camera (`driveway` above). Frigate's own
 page can pick another stream through `live.streams`, but the Advanced Camera Card in Home

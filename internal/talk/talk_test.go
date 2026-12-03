@@ -163,6 +163,9 @@ func TestLiveListenersAreMutedOnlyAroundSpeech(t *testing.T) {
 		if rmsOf(pcm) != 0 {
 			t.Fatal("the muting block was not silence")
 		}
+		if !Speaking("door") {
+			t.Fatal("Speaking says no right after speech")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("not muted right after speech")
 	}
@@ -172,6 +175,9 @@ func TestLiveListenersAreMutedOnlyAroundSpeech(t *testing.T) {
 	case <-heard:
 		t.Fatal("still muted after muteHold")
 	case <-time.After(100 * time.Millisecond):
+	}
+	if Speaking("door") {
+		t.Fatal("Speaking says yes after muteHold")
 	}
 	close(s.returns)
 

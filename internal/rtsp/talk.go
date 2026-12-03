@@ -11,6 +11,7 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/g711"
+	"github.com/darui3018823/opus"
 )
 
 // Talker opens a two-way audio session on the camera behind a stream.
@@ -26,17 +27,20 @@ type TalkSession interface {
 }
 
 // backChannelMedia is what a stream offers a client that asks for an ONVIF
-// back channel. G.711 at 8 kHz, in both laws, comes first: go2rtc, and so
-// Frigate's talk button, takes only the first format of a back channel and
-// cannot send L16 (AlexxIT/go2rtc#696), so with L16 in front the mic button
-// disappeared (#50, v0.2.4 to v0.2.9). 16 bit PCM at 16 kHz, the camera's
-// own talk rate, follows for clients that choose a format themselves; it
-// sounds better than going through 8 kHz (a tester's E1 Zoom report, 10-27).
+// back channel. go2rtc, and so Frigate's talk button, takes only the first
+// format of a back channel, and does not convert the talker's microphone:
+// the browser itself sends that format over WebRTC, and go2rtc passes it
+// on. Browsers send Opus, wideband, or G.711, only ever at 8 kHz. So Opus
+// comes first. G.711 at 8 kHz, in both laws, follows. go2rtc cannot send
+// L16 (AlexxIT/go2rtc#696), and with L16 in front the mic button
+// disappeared (#50, v0.2.4 to v0.2.9); 16 bit PCM at 16 kHz, the camera's
+// own talk rate, comes last for clients that choose a format themselves.
 func backChannelMedia() *description.Media {
 	return &description.Media{
 		Type:          description.MediaTypeAudio,
 		IsBackChannel: true,
 		Formats: []format.Format{
+			&format.Opus{PayloadTyp: 111, ChannelCount: 2},
 			&format.G711{PayloadTyp: 0, MULaw: true, SampleRate: 8000, ChannelCount: 1},
 			&format.G711{PayloadTyp: 8, MULaw: false, SampleRate: 8000, ChannelCount: 1},
 			&format.LPCM{PayloadTyp: 96, BitDepth: 16, SampleRate: 16000, ChannelCount: 1},
@@ -79,6 +83,10 @@ func decodeG711(f *format.G711, payload []byte) []int16 {
 	return out
 }
 
+// talkOpusRate is what an Opus back channel is decoded to: the cameras'
+// own talk rate.
+const talkOpusRate = 16000
+
 // talkIdle is how long a back channel may go quiet before its camera
 // session is released. go2rtc keeps the RTSP session up for as long as
 // anyone is watching, but only sends audio while someone holds the talk
@@ -97,10 +105,14 @@ const talkPing = 5 * time.Second
 type backChannel struct {
 	name   string
 	talker Talker
-	audio  chan talkAudio
-	stop   chan struct{}
-	once   sync.Once
-	done   chan struct{}
+	// opus decodes an Opus back channel; packet alone uses it, on
+	// gortsplib's goroutine for the session.
+	opus    *opus.Decoder
+	opusPCM []int16
+	audio   chan talkAudio
+	stop    chan struct{}
+	once    sync.Once
+	done    chan struct{}
 }
 
 func newBackChannel(name string, t Talker) *backChannel {
@@ -128,6 +140,21 @@ func (b *backChannel) packet(f format.Format, payload []byte) {
 			return
 		}
 		a = talkAudio{rate: f.SampleRate, pcm: decodeL16(payload)}
+	case *format.Opus:
+		// Decoded straight to the camera's own talk rate, mono, so
+		// nothing is resampled after.
+		if b.opus == nil {
+			d, err := opus.NewDecoder(talkOpusRate, 1)
+			if err != nil {
+				return
+			}
+			b.opus, b.opusPCM = d, make([]int16, talkOpusRate*120/1000)
+		}
+		n, err := b.opus.Decode(payload, b.opusPCM)
+		if err != nil || n == 0 {
+			return
+		}
+		a = talkAudio{rate: talkOpusRate, pcm: append([]int16(nil), b.opusPCM[:n]...)}
 	default:
 		return
 	}

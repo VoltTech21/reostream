@@ -24,7 +24,21 @@ import (
 var live = struct {
 	sync.Mutex
 	subs map[string]map[chan []int16]struct{}
-}{subs: map[string]map[chan []int16]struct{}{}}
+	at   map[string]time.Time // each camera's last publish
+}{subs: map[string]map[chan []int16]struct{}{}, at: map[string]time.Time{}}
+
+// speakingHold is how long after the last block Speaking still says yes:
+// three of the camera's 64 ms blocks, past any gap in its sending.
+const speakingHold = 200 * time.Millisecond
+
+// Speaking reports whether someone talking through camera has spoken
+// within muteHold, the same signal Listen gives, for a player that would
+// rather ask than be told: the RTSP Opus path, read live by go2rtc.
+func Speaking(camera string) bool {
+	live.Lock()
+	defer live.Unlock()
+	return time.Since(live.at[camera]) <= speakingHold
+}
 
 // Listen gives silence, in blocks of 1024 samples at 16 kHz paced by the
 // camera's own talk return, while someone talking through the camera has
@@ -48,6 +62,7 @@ func Listen(camera string) (<-chan []int16, func()) {
 func publish(camera string, pcm []int16) {
 	live.Lock()
 	defer live.Unlock()
+	live.at[camera] = time.Now()
 	for ch := range live.subs[camera] {
 		select {
 		case ch <- pcm:
@@ -68,9 +83,17 @@ var muteHold = 1200 * time.Millisecond
 // silence for each block the camera sends back while the talker has spoken
 // within muteHold. Call once, right after Open.
 func (s *Session) Share(camera string) {
+	s.mu.Lock()
+	s.camera = camera
+	s.mu.Unlock()
 	hold := muteHold
 	go func() {
+		rec := startCapture(camera)
+		defer rec.close()
+		gate := newEchoGate()
 		for r := range s.Returns() {
+			rec.add(r)
+			publishReturn(camera, gate.apply(r))
 			if time.Since(time.Unix(0, s.voiced.Load())) < hold {
 				publish(camera, make([]int16, len(r.Mic)))
 			}

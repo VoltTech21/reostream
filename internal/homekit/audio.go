@@ -110,9 +110,13 @@ type audioOut struct {
 	bad      int // camera frames that would not decode, each dropped
 
 	// muted fades the sound out, quickly, while someone talks through the
-	// camera, and back in slowly after; level is where the fade stands.
+	// camera, and back in slowly after (pcm.Fade).
 	muted bool
-	level float64
+	fade  mpcm.Fade
+	// onReturn while the sound comes from the talk return (addSource);
+	// ramp the samples of fade in left after a change of source.
+	onReturn bool
+	ramp     int
 }
 
 func newAudioOut(p audioParams, conn *net.UDPConn, peer *net.UDPAddr, key, salt []byte, ssrc uint32) (*audioOut, error) {
@@ -135,19 +139,10 @@ func newAudioOut(p audioParams, conn *net.UDPConn, peer *net.UDPAddr, key, salt 
 		p: p, conn: conn, peer: peer, srtp: ctx, ssrc: ssrc, dec: dec, enc: enc,
 		frame: audioRate * p.ptimeMS / 1000, seq: uint16(randU32()), ts: randU32(),
 		queue: make(chan pacedPacket, pacedQueue), done: make(chan struct{}),
-		level: 1,
 	}
 	go a.pace()
 	return a, nil
 }
-
-// The fade for talk: out over 20 ms, so the talker's voice never comes
-// through; back in over 400 ms, so the camera's sound returns without a
-// jump. Per sample at 16 kHz.
-const (
-	fadeOut = 1.0 / 320
-	fadeIn  = 1.0 / 6400
-)
 
 const (
 	// paceLead is how far ahead of now the first packet is due, so the
@@ -238,23 +233,41 @@ func (a *audioOut) aac(adts []byte, send bool) error {
 	if r := a.dec.SampleRate(); r != audioRate && r > 0 {
 		pcm = mpcm.Resample(pcm, r, audioRate)
 	}
+	return a.addSource(false, pcm, send)
+}
+
+// switchRamp is the fade in at each change between the stream's sound and
+// the talk return, 20 ms.
+const switchRamp = audioRate / 50
+
+// addSource sends pcm from the stream's sound or, during talk, the talk
+// return. At a change, what is left of the other source fades out and
+// pcm fades in, so the change does not click.
+func (a *audioOut) addSource(fromReturn bool, pcm []int16, send bool) error {
+	if fromReturn != a.onReturn {
+		a.onReturn = fromReturn
+		for i := range a.pcm {
+			a.pcm[i] = int16(float64(a.pcm[i]) * float64(len(a.pcm)-i) / float64(len(a.pcm)+1))
+		}
+		a.ramp = switchRamp
+	}
+	if a.ramp > 0 {
+		pcm = append([]int16(nil), pcm...)
+		for i := range pcm {
+			if a.ramp == 0 {
+				break
+			}
+			pcm[i] = int16(float64(pcm[i]) * float64(switchRamp-a.ramp) / switchRamp)
+			a.ramp--
+		}
+	}
 	return a.addPCM(pcm, send)
 }
 
 // addPCM sends 16 kHz mono sound, the camera's stream decoded or the
 // silence played during talk, as whole Opus packets.
 func (a *audioOut) addPCM(pcm []int16, send bool) error {
-	if a.muted || a.level < 1 {
-		pcm = append([]int16(nil), pcm...)
-		for i, v := range pcm {
-			if a.muted {
-				a.level = max(0, a.level-fadeOut)
-			} else {
-				a.level = min(1, a.level+fadeIn)
-			}
-			pcm[i] = int16(float64(v) * a.level)
-		}
-	}
+	pcm = a.fade.Apply(pcm, a.muted)
 	a.pcm = append(a.pcm, pcm...)
 	for len(a.pcm) >= a.frame {
 		chunk := a.pcm[:a.frame]

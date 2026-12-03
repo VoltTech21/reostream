@@ -51,6 +51,8 @@ type Session struct {
 	// talk close.
 	returns  chan baichuan.TalkReturn
 	closeAck chan struct{}
+	// camera is the name Share was given, for the echo's timing.
+	camera string
 	// voiced is when Write last carried speech, unix nanoseconds: live
 	// players are muted from then until muteHold after (see Share).
 	voiced atomic.Int64
@@ -154,6 +156,9 @@ func (s *Session) Write(inRate int, pcm []int16) error {
 		s.voiced.Store(time.Now().UnixNano())
 	}
 	pcm = s.lim.apply(pcm, gain, inRate)
+	if s.camera != "" {
+		noteTalker(s.camera, pcm, inRate, time.Now())
+	}
 	s.pending = s.rs.convert(s.pending, pcm, inRate, s.rate)
 	for len(s.pending) >= adpcm.SamplesPerBlock {
 		block := s.enc.EncodeBlock(s.pending[:adpcm.SamplesPerBlock])

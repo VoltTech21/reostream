@@ -63,14 +63,15 @@ type liveCamera struct {
 	feed  Feed
 	talk  Talker
 	tsnd  TalkSound
+	tret  TalkReturn
 	mu    sync.Mutex
 	setup map[string]*liveSession // by session id, set up or running
 	last  []byte                  // the latest SetupEndpoints answer
 }
 
 // attachLive wires the camera's stream management to its sessions.
-func attachLive(cam *accessory.Camera, name string, feed Feed, talk Talker, talkSound TalkSound) *liveCamera {
-	lc := &liveCamera{name: name, feed: feed, talk: talk, tsnd: talkSound, setup: map[string]*liveSession{}}
+func attachLive(cam *accessory.Camera, name string, feed Feed, talk Talker, talkSound TalkSound, talkReturn TalkReturn) *liveCamera {
+	lc := &liveCamera{name: name, feed: feed, talk: talk, tsnd: talkSound, tret: talkReturn, setup: map[string]*liveSession{}}
 	sm := cam.StreamManagement1
 	sm.SetupEndpoints.SetValueRequestFunc = func(v interface{}, r *http.Request) (interface{}, int) {
 		b, err := tlvValue(v)
@@ -175,6 +176,7 @@ func (lc *liveCamera) setupEndpoints(req []byte) error {
 		assrc:     binary.BigEndian.Uint32(assrc[:]) | 1,
 		talk:      lc.talk,
 		talkSound: lc.tsnd,
+		talkRet:   lc.tret,
 		done:      make(chan struct{}),
 	}
 
@@ -281,6 +283,7 @@ type liveSession struct {
 	// nil plays the stream's sound throughout.
 	talk      Talker
 	talkSound TalkSound
+	talkRet   TalkReturn
 	paused    atomic.Bool
 	heard     atomic.Int64 // unix nanos of the last SRTCP from the controller
 	started   time.Time
@@ -330,16 +333,26 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int, ap audioParams) string 
 		defer sound.close()
 	}
 	// While anyone talks through this camera, the stream's sound is faded
-	// out, and back in after. It keeps flowing throughout: swapping it for
-	// other audio, as first built, dropped the camera's sound for a moment
-	// at each change and brought it back at full level with a jump
-	// (12-01).
+	// out, and back in after. Swapping it for silence instead, as first
+	// built, dropped the camera's sound for a moment at each change and
+	// brought it back at full level with a jump (12-01).
 	var ducked <-chan []int16
 	var duckedAt time.Time
 	if sound != nil && s.talkSound != nil {
 		ch, stop := s.talkSound(s.camera)
 		defer stop()
 		ducked = ch
+	}
+	// Better still, during talk the camera's talk return is played in
+	// place of the stream's sound: the same microphone, with the talker's
+	// echo silenced exactly where the speaker played (talk.LiveReturn).
+	// The fade above is then only for a camera that sends no talk return.
+	var returned <-chan []int16
+	var returnedAt time.Time
+	if sound != nil && s.talkRet != nil {
+		ch, stop := s.talkRet(s.camera)
+		defer stop()
+		returned = ch
 	}
 	with := ""
 	if sound != nil {
@@ -406,6 +419,12 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int, ap audioParams) string 
 			}
 		case <-ducked:
 			duckedAt = time.Now()
+		case block := <-returned:
+			returnedAt = time.Now()
+			sound.muted = false
+			if err := sound.addSource(true, block, !s.paused.Load()); err != nil {
+				log.Printf("homekit: %s: %v; video goes on without sound", s.camera, err)
+			}
 		case b, open := <-records:
 			if !open {
 				return "the camera stream closed"
@@ -415,7 +434,7 @@ func (s *liveSession) send(feed Feed, pt uint8, mtu int, ap audioParams) string 
 				continue
 			}
 			if rec.Kind == frames.KindAAC {
-				if sound != nil {
+				if sound != nil && time.Since(returnedAt) >= talkReturnFresh {
 					sound.muted = time.Since(duckedAt) <= talkSoundHold
 					if err := sound.aac(rec.Payload, !s.paused.Load()); err != nil {
 						log.Printf("homekit: %s: %v; video goes on without sound", s.camera, err)

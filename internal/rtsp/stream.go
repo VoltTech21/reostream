@@ -183,6 +183,9 @@ type Stream struct {
 	opusOnly   bool
 	opus       *opusState
 	opusMainAt time.Time // when the main stream last fed it sound
+	opusMute   func(pcm []int16, at time.Time) bool
+	// opusReturnOn is set once SetTalkReturn has subscribed.
+	opusReturnOn bool
 	// opusMu serializes the encoding: main and sub run on their own
 	// goroutines, and both can get past the choice in OpusFeed.Frame at
 	// the moment one takes over from the other.

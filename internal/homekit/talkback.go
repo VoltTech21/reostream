@@ -35,6 +35,16 @@ type Talker func(ctx context.Context, camera string) (TalkSession, error)
 // sides.
 type TalkSound func(camera string) (<-chan []int16, func())
 
+// TalkReturn gives a camera's own sound while someone talks through it,
+// from its talk return, with the talker's echo already silenced
+// (talk.LiveReturn): a block of 1024 samples at 16 kHz every 64 ms, and
+// nothing outside talk.
+type TalkReturn func(camera string) (<-chan []int16, func())
+
+// talkReturnFresh is how long after the last talk return block the view
+// keeps playing it rather than the stream's sound: one comes every 64 ms.
+const talkReturnFresh = 200 * time.Millisecond
+
 // talkSoundHold is how long after the last block a view starts fading
 // the camera's sound back in: three blocks of 64 ms, past any gap in the
 // camera's sending.

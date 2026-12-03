@@ -291,3 +291,89 @@ func TestALiveViewIsSilentWhileSomeoneTalks(t *testing.T) {
 		t.Fatalf("before %.0f, during talk %.0f, after %.0f", loudBefore, quietDuring, loudAfter)
 	}
 }
+
+// During talk the view plays the talk return in place of the stream's
+// sound, and the stream's sound again after, with no jump at either change.
+func TestALiveViewPlaysTheTalkReturnDuringTalk(t *testing.T) {
+	enc, _ := aac.NewEncoder(aac.Config{SampleRate: 48000, Channels: 1, Quality: 0.6})
+	quiet := tone(48000, 440, 1024*150)
+	for i := range quiet {
+		quiet[i] /= 8
+	}
+	var frames [][]byte
+	for i := 0; i+1024 <= len(quiet); i += 1024 {
+		if b, _ := enc.Encode(quiet[i : i+1024]); len(b) > 0 {
+			frames = append(frames, b)
+		}
+	}
+	ctrl, _ := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	defer ctrl.Close()
+	conn, _ := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	defer conn.Close()
+	key, salt := bytes.Repeat([]byte{3}, 16), bytes.Repeat([]byte{5}, 14)
+	out, _ := newAudioOut(audioParams{on: true, pt: 110, ptimeMS: 20, bitrate: audioBitrate}, conn, ctrl.LocalAddr().(*net.UDPAddr), key, salt, 9)
+	defer out.close()
+
+	// Stream, then 40 talk return blocks of a loud 1 kHz tone (64 ms each),
+	// then stream again.
+	// Fed at about real time: the sender paces packets and drops sound
+	// that arrives far ahead of them.
+	ret := tone(audioRate, 1000, 1024)
+	for _, f := range frames[:40] {
+		out.aac(f, true)
+		time.Sleep(15 * time.Millisecond)
+	}
+	for range 40 {
+		out.addSource(true, ret, true)
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, f := range frames[40:100] {
+		out.aac(f, true)
+		time.Sleep(15 * time.Millisecond)
+	}
+	dec, _ := srtp.CreateContext(key, salt, srtp.ProtectionProfileAes128CmHmacSha1_80)
+	od, _ := opus.NewDecoder(audioRate, 1)
+	var levels []float64
+	buf := make([]byte, 1500)
+	ctrl.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		n, _, err := ctrl.ReadFromUDP(buf)
+		if err != nil {
+			break
+		}
+		plain, err := dec.DecryptRTP(nil, buf[:n], nil)
+		if err != nil {
+			continue
+		}
+		var p rtp.Packet
+		p.Unmarshal(plain)
+		pcm := make([]int16, 960)
+		k, _ := od.Decode(p.Payload, pcm)
+		s := 0.0
+		for _, v := range pcm[:k] {
+			s += float64(v) * float64(v)
+		}
+		levels = append(levels, math.Sqrt(s/float64(max(k, 1))))
+	}
+	// 40 frames of 21.3 ms, 40 blocks of 64 ms, 60 frames: about 43, 128
+	// and 64 packets of 20 ms.
+	if len(levels) < 220 {
+		t.Fatalf("%d packets", len(levels))
+	}
+	mean := func(x []float64) float64 {
+		s := 0.0
+		for _, v := range x {
+			s += v
+		}
+		return s / float64(len(x))
+	}
+	stream, talk, after := mean(levels[5:40]), mean(levels[60:160]), mean(levels[len(levels)-30:])
+	t.Logf("stream %.0f, talk return %.0f, stream after %.0f", stream, talk, after)
+	if talk < stream*4 || after > stream*2 || after < stream/2 {
+		t.Fatalf("stream %.0f, talk return %.0f, stream after %.0f", stream, talk, after)
+	}
+	// The change into the talk return ramps up rather than jumping.
+	if levels[43] > talk*0.8 {
+		t.Fatalf("packet 43 at %.0f of %.0f: the talk return came in with a jump", levels[43], talk)
+	}
+}
