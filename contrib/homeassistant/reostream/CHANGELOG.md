@@ -3,6 +3,16 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.18
+
+Talking through a camera no longer brings your own voice back in Frigate's live view when
+go2rtc takes the camera's sound from `<camera>_opus`: you still hear the person at the
+camera between your sentences, and recordings keep both sides. Talk from Frigate now
+reaches the camera as wideband Opus instead of telephone-quality G.711, so voices are
+clearer. In Apple Home you now hear the visitor while you talk.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.18>
+
 ## 0.2.17
 
 Each camera's sound is available as Opus at `<camera>_opus` for go2rtc's WebRTC, so

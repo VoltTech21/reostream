@@ -2,6 +2,7 @@ package baichuan
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -165,6 +166,61 @@ func TestLacksFTPOnlyOnAPositiveNo(t *testing.T) {
 		}
 		if got := s.LacksFTP(); got != tc.want {
 			t.Errorf("%s: LacksFTP = %v, want %v", tc.doc, got, tc.want)
+		}
+	}
+}
+
+// Behind an NVR the speaker is the channel's, not the recorder's: the NVR
+// itself reports audioTalk 0, the fisheye's and pano's channels ipcAudioTalk
+// 1, the RLC-810As' 0 (#66).
+func TestCanTalkOnReadsEachChannelBehindAnNVR(t *testing.T) {
+	raw, err := os.ReadFile("testdata/nvr-support.bcxml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ParseSupport(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.CanTalk() {
+		t.Fatal("the NVR itself reports a speaker; the fixture is not what this test is about")
+	}
+	for ch, want := range map[int]bool{3: true, 7: true, 1: false, 2: false, 0: false, 11: false, 12: false} {
+		if got := s.CanTalkOn(ch); got != want {
+			t.Errorf("channel %d: CanTalkOn = %v, want %v", ch, got, want)
+		}
+	}
+}
+
+// While the NVR was starting, every channel read ipcAudioTalk 1 with nothing
+// else set. A channel that describes no camera is not believed.
+func TestCanTalkOnIgnoresAChannelThatDescribesNoCamera(t *testing.T) {
+	booting := []byte(`<?xml version="1.0" encoding="UTF-8" ?><body><Support version="1.1">` +
+		`<channelNum>12</channelNum><audioTalk>0</audioTalk>` +
+		`<item><chnID>3</chnID><ipcAudioTalk>1</ipcAudioTalk><encCtrl>0</encCtrl></item>` +
+		`</Support></body>`)
+	s, err := ParseSupport(booting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.CanTalkOn(3) {
+		t.Fatal("an empty channel reading ipcAudioTalk 1 was taken as a speaker")
+	}
+}
+
+// A camera on its own still answers with its own audioTalk, whatever its
+// channel item says.
+func TestCanTalkOnAStandaloneCameraIsItsAudioTalk(t *testing.T) {
+	for _, tt := range []struct {
+		talk string
+		want bool
+	}{{"1", true}, {"0", false}} {
+		s, err := ParseSupport(supportXML(tt.talk, "0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.CanTalkOn(0) != tt.want {
+			t.Errorf("audioTalk %s: CanTalkOn(0) = %v, want %v", tt.talk, s.CanTalkOn(0), tt.want)
 		}
 	}
 }

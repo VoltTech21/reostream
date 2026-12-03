@@ -118,7 +118,7 @@ func TalkPacket(block []byte) []byte {
 
 // ErrNoSpeaker is OpenTalk refusing a camera whose Support block says it has
 // nothing to play sound through.
-var ErrNoSpeaker = errors.New("baichuan: this camera has no speaker (Support reports audioTalk 0)")
+var ErrNoSpeaker = errors.New("baichuan: this camera has no speaker (its Support report says none)")
 
 // OpenTalk opens a two-way audio session on conn and returns the format the
 // camera agreed to, which every Talk packet on conn must then be in.
@@ -132,7 +132,7 @@ func OpenTalk(ctx context.Context, conn *Conn) (TalkFormat, error) {
 	if err != nil {
 		return TalkFormat{}, fmt.Errorf("baichuan: talk: could not check for a speaker: %w", err)
 	}
-	if !sup.CanTalk() {
+	if !sup.CanTalkOn(conn.Channel()) {
 		return TalkFormat{}, ErrNoSpeaker
 	}
 

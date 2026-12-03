@@ -17,9 +17,15 @@ import (
 // it is found exactly: the echo is in the microphone half wherever the
 // speaker half has sound, 4 ms later (55 and 66 samples, fisheye and
 // pano, 12-03). So while a talk session is open, a live player plays this
-// microphone, silenced from where the speaker starts to returnTail after
-// it stops, and the visitor is heard everywhere else. The Reolink app
+// microphone, silenced from where the speaker starts until its echo has
+// died away, and the visitor is heard everywhere else. The Reolink app
 // mutes the same way while its speaker plays (Riley, 12-03).
+//
+// How long the echo lasts after the speaker stops is the room's: outdoors
+// on the pano it was gone within about 100 ms, indoors on the fisheye it
+// rang for about 300 ms (12-03). So the silence is not a fixed length: it
+// holds while the microphone stays above the room's own level, measured
+// while the speaker is quiet, and lifts as soon as it falls back to it.
 //
 // It also does not have the gap the stream's sound has: the camera pauses
 // that for about 0.7 s at each talk open and close (12-01).
@@ -30,9 +36,15 @@ const (
 	refOn = 100
 	// returnStep is how finely the speaker half is read: 4 ms.
 	returnStep = 64
-	// returnTail is how long the microphone stays silenced after the
-	// speaker stops: its own 4 ms delay and the room's reverberation.
-	returnTail = 120 * time.Millisecond
+	// returnTailMin is the least the microphone stays silenced after the
+	// speaker stops: its 4 ms delay, with room to spare. returnTailMax is
+	// the most, however loud the room, so someone answering at once is cut
+	// by no more than that.
+	returnTailMin = 40 * time.Millisecond
+	returnTailMax = 500 * time.Millisecond
+	// returnRinging is how far above the room's level the microphone must
+	// be for the echo to count as still ringing: 4 dB.
+	returnRinging = 1.6
 	// returnRamp is the fade at each edge of a silenced stretch, so it
 	// does not click: 8 ms.
 	returnRamp = 128
@@ -64,26 +76,54 @@ func LiveReturn(camera string) (<-chan []int16, func()) {
 }
 
 // echoGate silences a talk return's microphone where its speaker played.
-// One per talk session: it carries the silence and its fade across blocks.
+// One per talk session: it carries the silence, its fade and the room's
+// level across blocks.
 type echoGate struct {
-	quiet int     // samples still to silence after the speaker last played
-	gain  float64 // current gain, 0 silenced to 1 open
+	since   int     // samples since the speaker last played
+	ringing bool    // the echo has not yet died away
+	room    float64 // the microphone's RMS with the speaker long quiet; 0 until measured
+	gain    float64 // current gain, 0 silenced to 1 open
 }
 
 // apply returns r's microphone with the speaker's echo silenced.
 func (g *echoGate) apply(r baichuan.TalkReturn) []int16 {
-	tail := int(returnTail.Seconds() * 16000)
+	tailMin := int(returnTailMin.Seconds() * 16000)
+	tailMax := int(returnTailMax.Seconds() * 16000)
 	out := make([]int16, len(r.Mic))
 	step := 1.0 / returnRamp
 	for i := 0; i < len(r.Mic); i += returnStep {
 		end := min(i+returnStep, len(r.Mic))
-		if rmsOf(r.Ref[i:end]) >= refOn {
-			g.quiet = end - i + tail // the tail runs from the step's end
+		mic := rmsOf(r.Mic[i:end])
+		switch {
+		case rmsOf(r.Ref[i:end]) >= refOn:
+			g.since, g.ringing = 0, true
+		default:
+			g.since += end - i
+			if g.since >= tailMax {
+				// Long after the speaker: this is the room. Its level
+				// follows a drop at once and a rise slowly, so a voice at
+				// the camera does not raise it much.
+				if g.room == 0 || mic < g.room {
+					g.room += 0.2 * (mic - g.room)
+				} else {
+					g.room += 0.01 * (mic - g.room)
+				}
+			}
+		}
+		if g.ringing && g.since >= tailMin {
+			switch {
+			case g.since >= tailMax:
+				g.ringing = false
+			case g.room > 0 && mic <= g.room*returnRinging:
+				// Back down to the room: the echo is gone. It stays
+				// open from here until the speaker plays again, so the
+				// visitor answering does not reopen the silence.
+				g.ringing = false
+			}
 		}
 		for j := i; j < end; j++ {
-			if g.quiet > 0 {
+			if g.ringing {
 				g.gain = max(0, g.gain-step)
-				g.quiet--
 			} else {
 				g.gain = min(1, g.gain+step)
 			}
@@ -105,5 +145,8 @@ func publishReturn(camera string, block []int16) {
 }
 
 // newEchoGate starts open, so a session's first block is not faded in
-// from silence for no reason.
-func newEchoGate() *echoGate { return &echoGate{gain: 1} }
+// from silence for no reason, and long after the speaker, so the room is
+// measured from the first block.
+func newEchoGate() *echoGate {
+	return &echoGate{gain: 1, since: int(returnTailMax.Seconds() * 16000)}
+}

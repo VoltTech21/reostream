@@ -21,3 +21,7 @@ The login nonce in these fixtures is `6a9b50e3-07t2qQdtEzXpGmKi9iW7`. The camera
 an empty password, so the only credential material present is the MD5 of `admin` and
 the MD5 of the reference client's default password, both public constants. Nothing
 secret is committed here.
+
+nvr-support.bcxml: the Support reply (199) of Riley's 12-channel NVR, 12-03, with the
+fisheye on channel 3, the pano on 7, two RLC-810As on 1 and 2, the rest empty. audioTalk
+is 0 for the NVR itself; ipcAudioTalk is each channel's camera.

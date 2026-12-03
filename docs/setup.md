@@ -472,19 +472,23 @@ players get the same streams as before. A browser sends its microphone as Opus, 
 and reostream plays it at the camera's own 16 kHz talk rate, the same as the Reolink app
 sends; a client that cannot send Opus falls back to G.711, at telephone quality.
 
-reostream checks the camera's own hardware report before offering it. A camera without
-a speaker never gets a back channel, because one that is sent a talk session anyway
-breaks talk until it reboots. Speech is sent to the camera over its own connection,
-opened when audio starts and closed a few seconds after it stops.
+reostream checks the camera's own hardware report before offering it. A camera without a
+speaker never gets a back channel, because one that is sent a talk session anyway breaks
+talk until it reboots. Behind an NVR or Home Hub the report is the camera's channel on the
+recorder: the recorder says no speaker for itself, but yes for each channel whose camera
+has one, and talk goes through the recorder to that camera. Speech is sent to the camera
+over its own connection, opened when audio starts and closed a few seconds after it stops.
 
 The camera's microphone hears its own speaker, so the talker's voice comes back in the
 camera's sound about a second later. Live views keep it out. While a talk session is open,
 the camera sends a copy of its microphone alongside what its speaker is playing, and
 `<camera>_opus` (the sound go2rtc gives Frigate's WebRTC live view) and the Home app play
-that copy instead of the stream's sound, silenced exactly where the speaker is playing. The
-talker never hears themselves, and the person at the camera is heard between their
-sentences. A camera that sends no such copy gets the stream's sound muted over the echo
-instead. reostream's page mutes its player while its Talk button is held and 2.5 s after.
+that copy instead of the stream's sound, silenced from where the speaker starts until its
+echo has died away in the room (a few tens of milliseconds outdoors, a few hundred in an
+echoey room). The talker never hears themselves, and the person at the camera is heard
+between their sentences. A camera that sends no such copy gets the stream's sound muted
+over the echo instead. reostream's page mutes its player while its Talk button is held and
+2.5 s after.
 
 The streams Frigate records keep both sides, as the camera's own recordings do. Frigate's
 live view gets the echo kept out only through the `_opus` line (see Sound for browsers);

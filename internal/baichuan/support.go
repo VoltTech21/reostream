@@ -96,6 +96,9 @@ type SupportChannel struct {
 	RFCfg       int    `xml:"rfCfg"`
 	FishEye     int    `xml:"fishEye"`
 	BinoCfg     int    `xml:"binoCfg"`
+	// IPCAudioTalk is, on a recorder, whether the camera on this channel
+	// has a speaker; see CanTalkOn.
+	IPCAudioTalk int `xml:"ipcAudioTalk"`
 }
 
 // ParseSupport reads a Support reply.
@@ -113,6 +116,27 @@ func ParseSupport(x []byte) (Support, error) {
 // without one accepts the configuration, answers 200, makes no sound, and
 // then refuses every later session until it reboots.
 func (s Support) CanTalk() bool { return s.Support.AudioTalk != 0 }
+
+// CanTalkOn reports whether the camera on channel has a speaker, behind a
+// recorder as well as on its own.
+//
+// A recorder's audioTalk is its own and reads 0, whatever its cameras have
+// (an NVR, 12-03, #66). Each channel carries its camera's in ipcAudioTalk
+// instead: 1 for the fisheye and the pano, 0 for two RLC-810As. While the
+// recorder was still starting, every channel read 1, empty ones included,
+// with every other field 0, so a channel's word is taken only once it
+// describes a camera. Saying yes wrongly is the expensive mistake (see
+// CanTalk), so an unsure answer is no.
+func (s Support) CanTalkOn(channel int) bool {
+	if s.CanTalk() {
+		return true
+	}
+	if s.Support.ChannelNum <= 1 {
+		return false
+	}
+	c, ok := s.Channel(channel)
+	return ok && c.IPCAudioTalk != 0 && c.EncCtrl != 0
+}
 
 // HasSiren reports whether the camera has a siren to sound. audioAlarm is 1
 // on the TrackMix, the pano, the fisheye and the Argus PT Ultra, and 0 on the

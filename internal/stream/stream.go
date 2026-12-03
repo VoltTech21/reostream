@@ -313,7 +313,7 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 			cancel()
 		}
 		if err == nil {
-			ss.SetSpeaker(sup.CanTalk())
+			ss.SetSpeaker(sup.CanTalkOn(cfg.Channel))
 		}
 	}
 
