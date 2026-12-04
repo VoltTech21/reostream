@@ -21,11 +21,15 @@ import (
 // does not cancel its own speaker. It is the stream exactly as a viewer of
 // /<camera>_sub.ts receives it, written to a file.
 
-// talkTail is how long recording goes on after the talk button is let go,
-// for the answer. talkMax bounds one recording, so a session left open
-// cannot fill the disk. Vars so a test can shorten them.
+// One recording is one conversation, not one press: it starts with the
+// first sound from the page's Talk button and ends talkTail after the last,
+// so the answer after each release is in it and a back-and-forth is one
+// clip (12-03; with the page now keeping its talk session open until it is
+// left, ending with the session recorded the whole visit). talkMax bounds
+// one recording, so a session left talking cannot fill the disk. Vars so a
+// test can shorten them.
 var (
-	talkTail = 5 * time.Second
+	talkTail = 30 * time.Second
 	talkMax  = 10 * time.Minute
 )
 
@@ -37,21 +41,36 @@ func talkDir(configPath, camera string) string {
 
 var talkStamp = regexp.MustCompile(`_talk_(\d{14})\.ts$`)
 
-// talkRecording is one recording in progress. stop starts its tail.
+// talkRecording is one conversation's recording in progress.
 type talkRecording struct {
-	stop chan struct{}
-	done chan struct{}
+	heard chan struct{}
+	done  chan struct{}
 }
 
-// Stop ends the recording talkTail from now. It does not wait for that.
-func (t *talkRecording) Stop() {
+// Heard pushes the end of the recording out to talkTail from now: the
+// talker is still talking. Nil-safe, and cheap enough for every block.
+func (t *talkRecording) Heard() {
 	if t == nil {
 		return
 	}
 	select {
-	case <-t.stop:
+	case t.heard <- struct{}{}:
 	default:
-		close(t.stop)
+	}
+}
+
+// Over reports whether the recording has ended, so the next sound starts a
+// new one. A nil recording (none could be started) is never over, so a
+// camera with no stream here is not asked again on every block.
+func (t *talkRecording) Over() bool {
+	if t == nil {
+		return false
+	}
+	select {
+	case <-t.done:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -81,7 +100,7 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 	// Subscribed before the header is written, as a viewer is, so nothing
 	// published in between is missed.
 	ch, cancel := h.Subscribe()
-	t := &talkRecording{stop: make(chan struct{}), done: make(chan struct{})}
+	t := &talkRecording{heard: make(chan struct{}, 1), done: make(chan struct{})}
 	go func() {
 		defer close(t.done)
 		defer cancel()
@@ -91,15 +110,14 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 		}
 		limit := time.NewTimer(talkMax)
 		defer limit.Stop()
-		var tail <-chan time.Time
-		stop := t.stop
+		tail := time.NewTimer(talkTail)
+		defer tail.Stop()
 		for err == nil {
 			select {
-			case <-stop:
-				stop = nil
-				tail = time.After(talkTail)
+			case <-t.heard:
+				tail.Reset(talkTail)
 				continue
-			case <-tail:
+			case <-tail.C:
 			case <-limit.C:
 			case chunk, open := <-ch:
 				if !open {
@@ -119,7 +137,7 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 		case err != nil:
 			log.Printf("control: %s: the talk recording stopped: %v", cam.Name, err)
 		case media == 0:
-			// The stream sent nothing while the button was held (a battery
+			// The stream sent nothing during the conversation (a battery
 			// camera asleep, a stream down): no clip is better than an
 			// empty one in the list.
 			os.Remove(path)

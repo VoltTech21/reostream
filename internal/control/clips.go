@@ -142,7 +142,7 @@ func (s *Server) syncReceiver() {
 			receiver.full = false
 			receiver.mu.Unlock()
 			log.Printf("control: %s saved %s (%d kB)", folder, filepath.Base(file), size/1024)
-			relay.clipArrived(folder)
+			s.relay.clipArrived(folder)
 			if strings.HasSuffix(strings.ToLower(file), ".mp4") {
 				if p := presence.Lookup(folder); p != nil {
 					p.Play(file)

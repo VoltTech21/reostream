@@ -112,8 +112,19 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 	if cam.UID == "" && isEdit {
 		cam.UID = existing.UID
 	}
+	// The power row is on the form for a battery camera and for one behind
+	// a Home Hub or NVR; without it an edit keeps what the file has. Until
+	// it was on the page, always_on could only be typed into the file, and
+	// a battery camera on a power adapter looked stuck on demand (#24737
+	// on Frigate's discussions).
+	if form.Get("always_on_field") != "" {
+		cam.AlwaysOn = form.Get("always_on") != ""
+	} else if isEdit {
+		cam.AlwaysOn = existing.AlwaysOn
+	}
 	if !cam.Sleeps() {
 		cam.WakeOnRTSP = false
+		cam.AlwaysOn = false
 	}
 
 	// The page has no RTSP field. With RTSP on, serve every stream the
@@ -151,7 +162,6 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 		// the form used to drop a battery camera's motion_topic.
 		cam.HoldPicture = existing.HoldPicture
 		cam.MotionTopic = existing.MotionTopic
-		cam.AlwaysOn = existing.AlwaysOn
 		cam.MotionWake = existing.MotionWake
 		cam.Rotate = existing.Rotate
 		cam.TalkGainDB = existing.TalkGainDB

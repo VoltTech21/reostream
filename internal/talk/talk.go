@@ -137,6 +137,9 @@ func Open(ctx context.Context, dial Dialer) (*Session, error) {
 	return s, nil
 }
 
+// Rate is the sample rate the camera agreed to take talk at.
+func (s *Session) Rate() int { return s.rate }
+
 // ErrClosed is Write after Close.
 var ErrClosed = errors.New("talk: session closed")
 

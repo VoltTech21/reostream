@@ -277,7 +277,19 @@ func writeEventsConfig(t *testing.T, path, broker string, discovery bool, cams .
 		// entity to announce without the relay dialing anything.
 		fmt.Fprintf(&b, "\n[[camera]]\nname = %q\naddress = \"192.0.2.%d\"\nchannel = 1\nusername = \"admin\"\npassword = \"\"\nstreams = [\"main\"]\nmotion_topic = \"other/%s/motion\"\n", name, i+10, name)
 	}
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+	replaceConfig(t, path, b.String())
+}
+
+// replaceConfig swaps the file in whole, as the config page's save does.
+// Written in place, a sync still running from the server's start can read
+// it half written, empty, and take that for the config.
+func replaceConfig(t *testing.T, path, text string) {
+	t.Helper()
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -294,8 +306,8 @@ func TestRelayAnnouncesAndRetractsCameras(t *testing.T) {
 
 	s := newTestServer(t, noCamera(Options{ConfigPath: path, AllowNoPassword: true}))
 	t.Cleanup(func() {
-		// relay is the process's one relay; leave it stopped for the
-		// next test.
+		// Stop the relay, so its connection to the broker ends with the
+		// test.
 		os.WriteFile(path, []byte("listen = \"0.0.0.0:8560\"\n"), 0o600)
 		s.syncRelay()
 	})

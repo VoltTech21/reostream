@@ -1,6 +1,8 @@
 package homekit
 
 import (
+	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -168,6 +170,61 @@ func TestAFirstDoorbellPressMakesADoorbell(t *testing.T) {
 	}
 	if !loadDoorbells(dir)["door"] {
 		t.Fatal("a reset forgot the doorbell")
+	}
+}
+
+// A camera that says it has no speaker has the bridge built again without
+// the Home app's talk button on it, and that is kept for the next start
+// (#67).
+func TestACameraWithNoSpeakerLosesTheTalkButton(t *testing.T) {
+	old := speakerSettle
+	speakerSettle = 50 * time.Millisecond
+	defer func() { speakerSettle = old }()
+	dir := t.TempDir()
+	talk := func(context.Context, string) (TalkSession, error) { return nil, errors.New("no") }
+	m := NewManager(ManagerOptions{Dir: dir, Talk: talk})
+	defer m.Stop()
+	cfg := &config.Config{
+		HomeKit: &config.HomeKitConfig{Port: freePort(t)},
+		Cameras: []config.Camera{{Name: "door", Streams: []string{"sub"}}, {Name: "yard", Streams: []string{"sub"}}},
+	}
+	if err := m.Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	first := m.bridge
+	m.mu.Unlock()
+	if c, _ := first.camera("yard"); c.NoSpeaker {
+		t.Fatal("no talk button before the camera answered")
+	}
+	m.Speaker("door", true)
+	m.Speaker("yard", false)
+	m.Speaker("yard", false)
+	deadline := time.Now().Add(5 * time.Second)
+	var b *Bridge
+	for {
+		m.mu.Lock()
+		b = m.bridge
+		m.mu.Unlock()
+		if b != nil && b != first {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the bridge was not built again")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if c, _ := b.camera("yard"); !c.NoSpeaker {
+		t.Fatal("the camera with no speaker kept its talk button")
+	}
+	if c, _ := b.camera("door"); c.NoSpeaker {
+		t.Fatal("the camera with a speaker lost its talk button")
+	}
+
+	m2 := NewManager(ManagerOptions{Dir: dir, Talk: talk})
+	m2.loadSpeakers()
+	if has, ok := m2.speakers["yard"]; !ok || has {
+		t.Fatalf("speakers kept: %v", m2.speakers)
 	}
 }
 

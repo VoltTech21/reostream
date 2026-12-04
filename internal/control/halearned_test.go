@@ -20,9 +20,7 @@ func writeWiredEventsConfig(t *testing.T, path, broker string, cams ...string) {
 	for i, name := range cams {
 		fmt.Fprintf(&b, "\n[[camera]]\nname = %q\naddress = \"192.0.2.%d\"\nusername = \"admin\"\npassword = \"\"\nstreams = [\"main\"]\n", name, i+10)
 	}
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceConfig(t, path, b.String())
 }
 
 // A doorbell press, a face or an "other" object gets its Home Assistant
@@ -34,17 +32,11 @@ func TestRelayAnnouncesLearnedEntities(t *testing.T) {
 	addr := broker.ln.Addr().String()
 	path := filepath.Join(t.TempDir(), "config.toml")
 	writeWiredEventsConfig(t, path, addr, "door", "yard")
-	relay.mu.Lock()
-	relay.learned = nil
-	relay.mu.Unlock()
 
 	s := newTestServer(t, noCamera(Options{ConfigPath: path, AllowNoPassword: true}))
 	t.Cleanup(func() {
 		os.WriteFile(path, []byte("listen = \"0.0.0.0:8560\"\n"), 0o600)
 		s.syncRelay()
-		relay.mu.Lock()
-		relay.learned = nil
-		relay.mu.Unlock()
 	})
 	s.syncRelay()
 	broker.waitFor(t, "reostream/status=online")
@@ -55,9 +47,9 @@ func TestRelayAnnouncesLearnedEntities(t *testing.T) {
 			t.Fatalf("announced before the camera reported it: %s", p)
 		}
 	}
-	relay.mu.Lock()
-	h := relay.handle
-	relay.mu.Unlock()
+	s.relay.mu.Lock()
+	h := s.relay.handle
+	s.relay.mu.Unlock()
 	h(alarms.Change{Camera: "door", Kind: "visitor", On: true, Time: time.Now()})
 	h(alarms.Change{Camera: "door", Kind: "visitor", On: false, Time: time.Now()})
 	h(alarms.Change{Camera: "door", Kind: "visitor", On: true, Time: time.Now()})

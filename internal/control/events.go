@@ -34,6 +34,12 @@ type relayEvent struct {
 }
 
 type eventRelay struct {
+	// syncing runs one syncRelay at a time, from reading the file to
+	// starting the relay. Every config save starts one in the background,
+	// and one that read the file before a newer save could otherwise apply
+	// that older config after the newer one.
+	syncing sync.Mutex
+
 	mu     sync.Mutex
 	key    string
 	cancel context.CancelFunc
@@ -80,9 +86,9 @@ type eventRelay struct {
 // and Frigate when they are set. fn runs on the relay's publishing path and
 // must not block.
 func (s *Server) SetAlertListener(fn func(alarms.Change)) {
-	relay.mu.Lock()
-	relay.listen = fn
-	relay.mu.Unlock()
+	s.relay.mu.Lock()
+	s.relay.listen = fn
+	s.relay.mu.Unlock()
 	go s.syncRelay()
 }
 
@@ -208,8 +214,6 @@ func (r *eventRelay) clipArrived(camera string) {
 	h(alarms.Change{Camera: camera, Kind: "motion", On: true, Time: time.Now()})
 }
 
-var relay eventRelay
-
 func (r *eventRelay) remember(e relayEvent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -244,6 +248,8 @@ func frigateLabel(kind string) string {
 
 // syncRelay starts, restarts or stops the relay to match the config.
 func (s *Server) syncRelay() {
+	s.relay.syncing.Lock()
+	defer s.relay.syncing.Unlock()
 	cfg, err := config.Load(s.opts.ConfigPath)
 	if err != nil {
 		return
@@ -267,9 +273,9 @@ func (s *Server) syncRelay() {
 	if ev.MQTT != "" && ev.HADiscovery {
 		discovery = haDiscoveryMessages(prefix, buildVersion(), cfg.Cameras)
 	}
-	relay.mu.Lock()
-	listen := relay.listen
-	relay.mu.Unlock()
+	s.relay.mu.Lock()
+	listen := s.relay.listen
+	s.relay.mu.Unlock()
 	key := ""
 	if ev.MQTT != "" || ev.Frigate != "" || listen != nil {
 		b, _ := json.Marshal(ev)
@@ -277,24 +283,24 @@ func (s *Server) syncRelay() {
 		d, _ := json.Marshal(discovery)
 		key = string(b) + "|" + strings.Join(names, ",") + "|" + string(t) + "|" + string(d) + "|" + fmt.Sprint(listen != nil)
 	}
-	relay.mu.Lock()
-	defer relay.mu.Unlock()
-	if key == relay.key {
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if key == s.relay.key {
 		return
 	}
 	if len(discovery) > 0 {
-		discovery = append(discovery, haLearnedMessages(prefix, buildVersion(), cfg.Cameras, relay.learned)...)
+		discovery = append(discovery, haLearnedMessages(prefix, buildVersion(), cfg.Cameras, s.relay.learned)...)
 	}
-	if relay.cancel != nil {
-		relay.cancel()
-		relay.cancel = nil
+	if s.relay.cancel != nil {
+		s.relay.cancel()
+		s.relay.cancel = nil
 	}
 	// The old relay's connection is closed before this one's opens, so
 	// that its "offline" reaches Home Assistant before this one's "online"
 	// rather than after it.
-	if relay.mq != nil {
-		relay.mq.Shutdown()
-		relay.mq = nil
+	if s.relay.mq != nil {
+		s.relay.mq.Shutdown()
+		s.relay.mq = nil
 	}
 	var mq *mqtt.Client
 	if ev.MQTT != "" {
@@ -306,26 +312,26 @@ func (s *Server) syncRelay() {
 		// camera removed or renamed, or discovery turned off -- are
 		// removed from Home Assistant. With no broker any more there is
 		// nobody to tell, and they stay there, unavailable. One failure
-		// ends the loop: this runs under relay.mu, and every further
+		// ends the loop: this runs under s.relay.mu, and every further
 		// attempt at a broker that is down costs another dial timeout.
-		for _, t := range staleDiscovery(relay.discovered, discovery) {
+		for _, t := range staleDiscovery(s.relay.discovered, discovery) {
 			if mq.Publish(t, nil, 0, true) != nil {
 				break
 			}
 		}
 	}
-	relay.mq = mq
-	relay.discovered = map[string]bool{}
+	s.relay.mq = mq
+	s.relay.discovered = map[string]bool{}
 	for _, m := range discovery {
-		relay.discovered[m.Topic] = true
+		s.relay.discovered[m.Topic] = true
 	}
-	relay.key = key
-	relay.handle = nil
+	s.relay.key = key
+	s.relay.handle = nil
 	if key == "" {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	relay.cancel = cancel
+	s.relay.cancel = cancel
 	version := buildVersion()
 	fr := &frigateEvents{base: strings.TrimRight(ev.Frigate, "/"), motion: ev.FrigateMotion, open: map[string]string{}}
 	var pubMu sync.Mutex
@@ -344,7 +350,7 @@ func (s *Server) syncRelay() {
 		}
 		if mq != nil {
 			if c.On && len(discovery) > 0 {
-				if m, ok := relay.learn(prefix, version, c.Camera, c.Kind); ok {
+				if m, ok := s.relay.learn(prefix, version, c.Camera, c.Kind); ok {
 					if err := mq.Publish(m.Topic, m.Payload, 0, true); err != nil {
 						notes = append(notes, "home assistant: "+err.Error())
 					}
@@ -366,13 +372,13 @@ func (s *Server) syncRelay() {
 			}
 		}
 		e.Note = strings.Join(notes, "; ")
-		relay.remember(e)
+		s.relay.remember(e)
 	}
-	relay.handle = handle
-	relay.reported = nil
-	relay.wake = nil
+	s.relay.handle = handle
+	s.relay.reported = nil
+	s.relay.wake = nil
 	if w, ok := s.opts.Supervisor.(motionWaker); ok {
-		relay.wake = func(camera string, on bool) { w.Motion(camera, on) }
+		s.relay.wake = func(camera string, on bool) { w.Motion(camera, on) }
 	}
 	if ev.MQTT != "" && len(topics) > 0 {
 		list := make([]string, 0, len(topics))
@@ -388,7 +394,7 @@ func (s *Server) syncRelay() {
 			OnError: func(err error) { log.Printf("control: motion topics: %v", err) },
 		}, list, func(topic string, payload []byte) {
 			if cam, ok := topics[topic]; ok {
-				relay.motionReported(cam, payload)
+				s.relay.motionReported(cam, payload)
 			}
 		})
 		log.Printf("control: listening for motion on %d topics", len(list))
@@ -399,9 +405,9 @@ func (s *Server) syncRelay() {
 	if len(discovery) > 0 {
 		s.startDiscovery(ctx, mq, ev, prefix, cfg.Cameras, discovery)
 	}
-	relay.watched = map[string]bool{}
+	s.relay.watched = map[string]bool{}
 	for _, name := range names {
-		relay.watched[name] = true
+		s.relay.watched[name] = true
 	}
 	for _, name := range names {
 		cam, err := s.byName(name)
@@ -543,7 +549,7 @@ func (s *Server) serveEventsPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveRecentEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(relay.snapshot())
+	json.NewEncoder(w).Encode(s.relay.snapshot())
 }
 
 func (s *Server) saveEventsPage(w http.ResponseWriter, r *http.Request) {

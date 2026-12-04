@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -542,5 +543,77 @@ func TestFormEditKeepsMotionWakeOff(t *testing.T) {
 	}
 	if block := cameraBlockText(cfg.Cameras[0]); !strings.Contains(block, "motion_wake = false\n") {
 		t.Fatalf("block lost motion_wake = false:\n%s", block)
+	}
+}
+
+// A battery camera on a power adapter can be kept streaming from the page:
+// ticked, unticked, kept by a form without the row, and dropped for a camera
+// that does not sleep.
+func TestFormPowerRowSetsAlwaysOn(t *testing.T) {
+	cfg := &config.Config{Cameras: []config.Camera{
+		{Name: "porch", Address: "1.1.1.1", UID: "95270000TESTUID1", Password: "x"},
+	}}
+	form := url.Values{"name": {"porch"}, "address": {"1.1.1.1"}, "password": {passwordUnchanged},
+		"always_on_field": {"1"}, "always_on": {"1"}}
+	if err := applyCameraForm(cfg, form); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Cameras[0].AlwaysOn || !strings.Contains(cameraBlockText(cfg.Cameras[0]), "always_on = true\n") {
+		t.Fatalf("ticked: %+v", cfg.Cameras[0])
+	}
+
+	delete(form, "always_on_field")
+	delete(form, "always_on")
+	if err := applyCameraForm(cfg, form); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Cameras[0].AlwaysOn {
+		t.Fatal("a form without the row dropped always_on")
+	}
+
+	form.Set("always_on_field", "1")
+	if err := applyCameraForm(cfg, form); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cameras[0].AlwaysOn {
+		t.Fatal("unticked, always_on stayed on")
+	}
+
+	// A hub camera unticked as a battery camera cannot be always on.
+	cfg = &config.Config{Cameras: []config.Camera{
+		{Name: "gate", Address: "192.0.2.20", Channel: 2, Battery: true, AlwaysOn: true},
+	}}
+	form = url.Values{"name": {"gate"}, "address": {"192.0.2.20"}, "password": {passwordUnchanged},
+		"streams": {"main"}, "battery_field": {"1"}, "always_on_field": {"1"}, "always_on": {"1"}}
+	if err := applyCameraForm(cfg, form); err != nil {
+		t.Fatal(err)
+	}
+	if c := cfg.Cameras[0]; c.Battery || c.AlwaysOn {
+		t.Fatalf("not a battery camera, saved %+v", c)
+	}
+}
+
+// The Cameras page shows the power row on a battery camera, ticked only
+// when always_on is set: off is the default.
+func TestCamerasPageShowsThePowerRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	text := "[control]\nallow_no_password = true\n\n[[camera]]\nname = \"porch\"\naddress = \"192.0.2.9\"\nuid = \"95270000TESTUID1\"\nalways_on = true\n\n[[camera]]\nname = \"yard\"\naddress = \"192.0.2.10\"\nuid = \"95270000TESTUID2\"\n"
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServer(t, Options{ConfigPath: path, AllowNoPassword: true})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	resp, err := http.Get(ts.URL + "/cameras")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `name="always_on" value="1" checked`) {
+		t.Fatalf("no ticked power row:\n%s", body)
+	}
+	if !strings.Contains(string(body), `name="always_on" value="1">`) {
+		t.Fatalf("the camera without always_on is not unticked:\n%s", body)
 	}
 }

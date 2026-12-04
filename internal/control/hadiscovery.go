@@ -360,14 +360,14 @@ func (s *Server) startDiscovery(ctx context.Context, mq *mqtt.Client, ev config.
 	}, topics, func(topic string, payload []byte) {
 		if ck, ok := learnedTopic[topic]; ok {
 			if len(payload) > 0 && ctx.Err() == nil {
-				relay.learn(prefix, version, ck[0], ck[1])
+				s.relay.learn(prefix, version, ck[0], ck[1])
 			}
 			return
 		}
 		if strings.EqualFold(strings.TrimSpace(string(payload)), "online") {
-			relay.mu.Lock()
-			all := append(haDiscoveryMessages(prefix, version, cams), haLearnedMessages(prefix, version, cams, relay.learned)...)
-			relay.mu.Unlock()
+			s.relay.mu.Lock()
+			all := append(haDiscoveryMessages(prefix, version, cams), haLearnedMessages(prefix, version, cams, s.relay.learned)...)
+			s.relay.mu.Unlock()
 			go announce(ctx, mq, all, 30*time.Second)
 		}
 	})

@@ -64,9 +64,9 @@ func TestTheHomeKitPageTurnsItOnAndOff(t *testing.T) {
 		s.SetAlertListener(nil)
 		s.syncRelay()
 	})
-	relay.mu.Lock()
-	listening := relay.listen != nil
-	relay.mu.Unlock()
+	s.relay.mu.Lock()
+	listening := s.relay.listen != nil
+	s.relay.mu.Unlock()
 	if !listening || !hk.Status().On {
 		t.Fatal("HomeKit on in the file, but the bridge or its alerts are off")
 	}
@@ -98,9 +98,9 @@ func TestTheHomeKitPageTurnsItOnAndOff(t *testing.T) {
 	if cfg, _ := config.LoadRaw(path); cfg.HomeKit != nil {
 		t.Fatal("turned off, but [homekit] is still in the file")
 	}
-	relay.mu.Lock()
-	listening = relay.listen != nil
-	relay.mu.Unlock()
+	s.relay.mu.Lock()
+	listening = s.relay.listen != nil
+	s.relay.mu.Unlock()
 	if listening || hk.Status().On {
 		t.Fatal("turned off, but the bridge or its alerts are still on")
 	}

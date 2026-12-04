@@ -54,6 +54,10 @@ type Camera struct {
 	// Doorbell is a camera that has reported a doorbell press: it gets a
 	// Doorbell service, which makes it a video doorbell in the Home app.
 	Doorbell bool
+	// NoSpeaker is a camera that has said it has no speaker: it gets no
+	// Speaker service, so the Home app shows it no talk button. The zero
+	// value, a camera not heard from yet, keeps the button.
+	NoSpeaker bool
 }
 
 // Options are what Run needs.
@@ -163,14 +167,14 @@ func New(opts Options) (*Bridge, error) {
 		b.live = append(b.live, attachLive(cam, c.Name, opts.Feed, opts.Talk, opts.TalkSound, opts.TalkReturn))
 		// The Home app shows its talk button only for a camera with a
 		// speaker service. Whether the camera has a speaker is known only
-		// once it is connected, after the bridge is built, so every camera
-		// has one, as the page's talk button is on every camera too; one
-		// with no speaker says so in the log when someone tries.
+		// once a stream has connected, which may be after the bridge is
+		// built, so a camera not heard from yet has one (the manager
+		// builds the bridge again when it answers no; #67).
 		// The Microphone service is the camera's own sound, which goes to
 		// the phone; the Home app wants it beside the speaker before it
 		// shows the talk button (12-01: with the speaker alone, no button).
 		cam.AddS(service.NewMicrophone().S)
-		if opts.Talk != nil {
+		if opts.Talk != nil && !c.NoSpeaker {
 			cam.AddS(service.NewSpeaker().S)
 		}
 		// On the camera accessory itself, so the Home app ties the
@@ -239,12 +243,18 @@ func (b *Bridge) Alert(camera, kind string, on bool) {
 
 // holds reports whether camera is on the bridge.
 func (b *Bridge) holds(camera string) bool {
+	_, ok := b.camera(camera)
+	return ok
+}
+
+// camera returns the camera named name as the bridge was built with it.
+func (b *Bridge) camera(name string) (Camera, bool) {
 	for _, c := range b.opts.Cameras {
-		if c.Name == camera {
-			return true
+		if c.Name == name {
+			return c, true
 		}
 	}
-	return false
+	return Camera{}, false
 }
 
 // Pin is the setup code, as the Home app shows it: 123-45-678.

@@ -173,6 +173,11 @@ type Options struct {
 type Server struct {
 	opts Options
 
+	// relay is this server's alert relay (events.go). One per server, not
+	// per process: a relay left on by one server dialed the next one's
+	// cameras behind its back.
+	relay eventRelay
+
 	// noPrivacyMode holds the cameras that refused a privacy mode write,
 	// camera name -> true, so the switch is not offered again. On the
 	// server, not the package: package-wide, it outlived the server that
@@ -425,11 +430,11 @@ func New(opts Options) (*Server, error) {
 	// A battery camera's motion, seen from its waking, goes out with the
 	// rest of the alerts.
 	if h, ok := opts.Supervisor.(motionHooker); ok {
-		h.SetMotionHook(relay.batteryMotion)
+		h.SetMotionHook(srv.relay.batteryMotion)
 	}
-	relay.mu.Lock()
-	relay.label = srv.readClipLabels
-	relay.mu.Unlock()
+	srv.relay.mu.Lock()
+	srv.relay.label = srv.readClipLabels
+	srv.relay.mu.Unlock()
 	return srv, nil
 }
 

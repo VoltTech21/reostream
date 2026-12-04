@@ -42,7 +42,7 @@ func waitForFile(t *testing.T, path string, want []byte) {
 }
 
 // #55: talking saves the camera's sub stream from the first keyframe after
-// the button goes down to talkTail after it is let go, header first,
+// the talker starts to talkTail after they last spoke, header first,
 // exactly as a viewer gets it.
 func TestTalkingSavesTheSubStream(t *testing.T) {
 	shortTalkTail(t)
@@ -59,7 +59,6 @@ func TestTalkingSavesTheSubStream(t *testing.T) {
 	sub.Publish([]byte("before-key|")) // a subscriber starts at a keyframe
 	sub.PublishKey([]byte("a|"), true)
 	main.PublishKey([]byte("MAIN|"), true)
-	rec.Stop()
 	sub.Publish([]byte("b|")) // the answer, inside the tail
 	<-rec.done
 	sub.Publish([]byte("late|"))
@@ -71,7 +70,39 @@ func TestTalkingSavesTheSubStream(t *testing.T) {
 	waitForFile(t, filepath.Join(talkDir(path, "one"), clips[0].Rel), []byte("HDR|a|b|"))
 }
 
-// A stream that sends nothing while the button is held leaves no clip.
+// Talking again before the tail runs out keeps the same recording going:
+// a back-and-forth is one clip, and it ends talkTail after the last word.
+func TestTalkingAgainInsideTheTailIsOneConversation(t *testing.T) {
+	shortTalkTail(t)
+	sub := hub.New(64)
+	sub.SetHeader([]byte("HDR|"))
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path,
+		Hubs: server.StaticHubs(map[string]*hub.Hub{"one/sub": sub})})
+
+	rec := s.startTalkRecording(Camera{Name: "one"})
+	sub.PublishKey([]byte("a|"), true)
+	// Three tails' worth of talking, a word every fifth of a tail.
+	for range 15 {
+		time.Sleep(talkTail / 5)
+		if rec.Over() {
+			t.Fatal("the recording ended while the talker was still talking")
+		}
+		rec.Heard()
+	}
+	sub.Publish([]byte("b|"))
+	<-rec.done
+	if !rec.Over() {
+		t.Fatal("Over is false after the recording ended")
+	}
+	clips := talkClips(path, "one")
+	if len(clips) != 1 {
+		t.Fatalf("got %d talk clips, want 1", len(clips))
+	}
+	waitForFile(t, filepath.Join(talkDir(path, "one"), clips[0].Rel), []byte("HDR|a|b|"))
+}
+
+// A stream that sends nothing during the conversation leaves no clip.
 func TestATalkWithNoPictureSavesNothing(t *testing.T) {
 	shortTalkTail(t)
 	sub := hub.New(64)
@@ -80,7 +111,6 @@ func TestATalkWithNoPictureSavesNothing(t *testing.T) {
 	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path,
 		Hubs: server.StaticHubs(map[string]*hub.Hub{"one/sub": sub})})
 	rec := s.startTalkRecording(Camera{Name: "one"})
-	rec.Stop()
 	<-rec.done
 	if clips := talkClips(path, "one"); len(clips) != 0 {
 		t.Fatalf("an empty talk left %v", clips)

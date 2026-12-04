@@ -3,6 +3,15 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.19
+
+Two-way talk now works for cameras behind an NVR or Home Hub: the talk button shows up
+for cameras with a speaker, and the sound comes out of the camera. During talk, the live
+sound stays silenced until the speaker's echo has died away in the room, rather than for a
+fixed time, so less of it gets through in an echoey room.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.19>
+
 ## 0.2.18
 
 Talking through a camera no longer brings your own voice back in Frigate's live view when

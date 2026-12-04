@@ -172,12 +172,25 @@
   // when switching stream) arrives after the new player has started, and
   // must not read as the viewer pausing it. Cleared once video plays.
   var userPaused = false, ignorePause = false, switching = false;
-  video.addEventListener('playing', function () { switching = false; });
+  video.addEventListener('playing', function () { switching = false; video.removeAttribute('poster'); });
   video.addEventListener('pause', function () {
     if (ignorePause || switching || !player) return;
     userPaused = true;
+    hold();
     stop();
   });
+  // Tearing the player down empties the element, which leaves a flat gray
+  // box that reads as broken (a click on the picture pauses it, 12-03).
+  // The last frame stays up as the poster until play goes live again.
+  function hold() {
+    if (!video.videoWidth) return;
+    try {
+      var c = document.createElement('canvas');
+      c.width = video.videoWidth; c.height = video.videoHeight;
+      c.getContext('2d').drawImage(video, 0, 0);
+      video.poster = c.toDataURL('image/jpeg', 0.85);
+    } catch (e) {}
+  }
   video.addEventListener('play', function () {
     if (userPaused && current) {
       userPaused = false;

@@ -487,8 +487,10 @@ that copy instead of the stream's sound, silenced from where the speaker starts 
 echo has died away in the room (a few tens of milliseconds outdoors, a few hundred in an
 echoey room). The talker never hears themselves, and the person at the camera is heard
 between their sentences. A camera that sends no such copy gets the stream's sound muted
-over the echo instead. reostream's page mutes its player while its Talk button is held and
-2.5 s after.
+over the echo instead. reostream's own camera page does the same: while its Talk button is
+in use, the page plays the camera's microphone with the echo cut out in place of the
+stream's sound, and keeps the camera's talk session open until the page is left, so a
+second press starts at once.
 
 The streams Frigate records keep both sides, as the camera's own recordings do. Frigate's
 live view gets the echo kept out only through the `_opus` line (see Sound for browsers);
@@ -515,9 +517,10 @@ talk_gain_db = -12
 ```
 
 Save talk to Recordings, on the same Audio page or `record_talk = true` in the block, keeps
-a copy of each conversation held from the page's Talk button. While the button is held, and
-for 5 seconds after, reostream saves the camera's sub stream, picture and sound, and it shows
-in the camera's Recordings as a Talk clip. The camera's own microphone hears its speaker, so
+a copy of each conversation held from the page's Talk button. From the first press until 30
+seconds after the last word, reostream saves the camera's sub stream, picture and sound, and
+it shows in the camera's Recordings as a Talk clip. Pressing again inside those 30 seconds
+keeps the same clip going, so a back-and-forth is one clip, up to 10 minutes. The camera's own microphone hears its speaker, so
 both sides are in it (checked on two cameras with speakers; a camera that cancels its own
 speaker would keep only the far side). Recording starts at the stream's
 next keyframe, so the first second or two can be missed. Clips are kept in the data folder
@@ -640,8 +643,10 @@ Each camera has:
   doorbells until one is pressed, so the first press makes it one, and the log asks you
   to remove the bridge in the Home app and add it again; every press after that rings.
 - talk: hold the microphone button in the Home app's full-screen view, and your voice
-  comes out of the camera's speaker, as with the page's Talk button. A camera without a
-  speaker still shows the button, and the log says it has none when you try. While anyone
+  comes out of the camera's speaker, as with the page's Talk button. Only cameras that
+  report a speaker get the button; one not heard from yet has it until it connects, and if
+  the Home app still shows it on a camera without a speaker, remove the bridge in the Home
+  app and add it again. While anyone
   talks through the camera, the Home app fades the camera's sound out, so you do not hear
   yourself come back from its microphone, and fades it back in about a second after your
   last word. The streams a recorder reads keep both sides.
@@ -776,7 +781,8 @@ camera has finished recording it.
 #### Always on (constant power only)
 
 A battery camera on constant power (a plug-in adapter, not solar) can stream around the
-clock like a wired camera. Add `always_on = true` to it: reostream keeps it awake with nobody
+clock like a wired camera. Tick **on a power adapter: stream all the time** in its Power row
+on Settings > Cameras, or add `always_on = true` to it: reostream keeps it awake with nobody
 watching and no 5-minute limit, so the presence stream is live all the time.
 
 ```toml

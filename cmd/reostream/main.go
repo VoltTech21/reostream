@@ -289,11 +289,15 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			rtspSrv.RequireLogin(streamUser, streamPass)
 		}
 	}
+	// The HomeKit manager, made below; set before sup.Run starts the
+	// streams whose sinks pass it each camera's speaker answer.
+	var hkm *homekit.Manager
 	sup.AttachSinks(func(camera, st string, onRTSP bool) stream.FrameSink {
 		path := rtsp.Path(camera, st)
 		fs := framesSrv.Add(path)
+		hs := homekitSpeaker{camera: camera, hk: &hkm}
 		if rtspSrv == nil || !onRTSP {
-			return fs
+			return multiSink{fs, hs}
 		}
 		rs := rtspSrv.Add(path)
 		rs.SetTalker(cameraTalker{name: camera, sup: sup})
@@ -309,7 +313,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			// stream's sound muted over the echo (talk.LiveMute).
 			op.SetMute(func(pcm []int16, at time.Time) bool { return talk.LiveMute(camera, pcm, at) })
 			op.SetTalkReturn(func() (<-chan []int16, func()) { return talk.LiveReturn(camera) })
-			return multiSink{rs, fs, op.OpusFeed(st == "main")}
+			return multiSink{rs, fs, op.OpusFeed(st == "main"), hs}
 		}
 		// hold_picture (#13): a battery camera has its presence stream
 		// for this instead.
@@ -317,7 +321,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			c, ok := sup.CameraConfig(camera)
 			return ok && c.HoldPicture && !c.Sleeps
 		})
-		return multiSink{rs, fs}
+		return multiSink{rs, fs, hs}
 	})
 	// Battery cameras' last pictures live next to the config, so a restart
 	// keeps them.
@@ -448,7 +452,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 	if ctl != nil {
 		hkOpts.Snap = ctl.Snap
 	}
-	hkm := homekit.NewManager(hkOpts)
+	hkm = homekit.NewManager(hkOpts)
 	if ctl != nil {
 		ctl.SetHomeKit(hkm)
 	} else if err := hkm.Apply(cfg); err != nil {
@@ -730,6 +734,23 @@ func (m multiSink) SetSpeaker(has bool) {
 func (m multiSink) Connected() {
 	for _, s := range m {
 		s.Connected()
+	}
+}
+
+// homekitSpeaker passes a stream connection's answer to whether its camera
+// has a speaker on to the HomeKit bridge, which leaves the Home app's talk
+// button off cameras with none (#67).
+type homekitSpeaker struct {
+	camera string
+	hk     **homekit.Manager
+}
+
+func (h homekitSpeaker) Frame(baichuan.Frame) {}
+func (h homekitSpeaker) Connected()           {}
+
+func (h homekitSpeaker) SetSpeaker(has bool) {
+	if m := *h.hk; m != nil {
+		m.Speaker(h.camera, has)
 	}
 }
 

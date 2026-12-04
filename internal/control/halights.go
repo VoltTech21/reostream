@@ -64,7 +64,7 @@ func (s *Server) learnControls(ctx context.Context, mq *mqtt.Client, prefix, ver
 				continue
 			}
 			for _, kind := range s.controlKinds(ctx, cam) {
-				if m, ok := relay.learn(prefix, version, cam.Name, kind); ok {
+				if m, ok := s.relay.learn(prefix, version, cam.Name, kind); ok {
 					if err := mq.Publish(m.Topic, m.Payload, 0, true); err != nil {
 						log.Printf("control: home assistant: %v", err)
 					}

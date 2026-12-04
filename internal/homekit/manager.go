@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/VoltTech21/reostream/internal/config"
 )
@@ -49,7 +50,14 @@ type Manager struct {
 	// bells are the cameras that have reported a doorbell press, kept in
 	// Dir as doorbells.json: nothing in the config or the camera's login
 	// says which cameras are doorbells.
-	bells   map[string]bool
+	bells map[string]bool
+	// speakers are the cameras' own answers to whether they have a
+	// speaker, from the Support block each stream connection reads, kept
+	// in Dir as speakers.json so a camera that is down when the bridge
+	// starts keeps its last answer. nil until read from the file.
+	speakers map[string]bool
+	// respeak is the rebuild waiting for more speaker answers.
+	respeak *time.Timer
 	cancel  context.CancelFunc
 	done    chan struct{}
 	lastErr string
@@ -145,6 +153,7 @@ func (m *Manager) start() error {
 	if m.bells == nil {
 		m.bells = loadDoorbells(m.opts.Dir)
 	}
+	m.loadSpeakers()
 	hk := m.cfg.HomeKit
 	streams := map[string][]string{}
 	var cams []Camera
@@ -152,7 +161,8 @@ func (m *Manager) start() error {
 		if c.Sleeps() {
 			continue
 		}
-		cams = append(cams, Camera{Name: c.Name, Motion: reportsMotion(c), Doorbell: m.bells[c.Name]})
+		has, known := m.speakers[c.Name]
+		cams = append(cams, Camera{Name: c.Name, Motion: reportsMotion(c), Doorbell: m.bells[c.Name], NoSpeaker: known && !has})
 		streams[c.Name] = liveStreams(c)
 	}
 	opts := Options{
@@ -173,6 +183,7 @@ func (m *Manager) start() error {
 		m.lastErr = err.Error()
 		return err
 	}
+	saveSpeakers(m.opts.Dir, m.speakers)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	m.bridge, m.cancel, m.done, m.lastErr = b, cancel, done, ""
@@ -242,12 +253,81 @@ func (m *Manager) Alert(camera, kind string, on bool) {
 	}
 }
 
+// speakerSettle is how long Speaker waits for the other cameras' answers
+// before building the bridge again, so a start where every camera answers
+// in its first seconds rebuilds once rather than once a camera.
+var speakerSettle = 5 * time.Second
+
+// Speaker records whether camera has a speaker, as its stream connection
+// read it from the camera. A camera on the running bridge whose answer
+// differs from what the bridge was built with has the bridge built again,
+// so a camera with no speaker loses the Home app's talk button (#67).
+func (m *Manager) Speaker(camera string, has bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.loadSpeakers()
+	if old, ok := m.speakers[camera]; ok && old == has {
+		return
+	}
+	m.speakers[camera] = has
+	b := m.bridge
+	if b == nil {
+		// The next start keeps it.
+		return
+	}
+	saveSpeakers(m.opts.Dir, m.speakers)
+	c, ok := b.camera(camera)
+	if !ok || c.NoSpeaker == !has {
+		return
+	}
+	if !has {
+		log.Printf("homekit: %s: the camera has no speaker, so the Home app gets no talk button for it. If it still shows one, remove the bridge in the Home app and add it again", camera)
+	}
+	if m.respeak != nil {
+		return
+	}
+	m.respeak = time.AfterFunc(speakerSettle, func() {
+		m.mu.Lock()
+		m.respeak = nil
+		m.mu.Unlock()
+		m.rebuild()
+	})
+}
+
+// loadSpeakers reads speakers.json the first time it is needed. Called
+// with m.mu held.
+func (m *Manager) loadSpeakers() {
+	if m.speakers != nil {
+		return
+	}
+	m.speakers = map[string]bool{}
+	b, err := os.ReadFile(filepath.Join(m.opts.Dir, "speakers.json"))
+	if err != nil {
+		return
+	}
+	if err := json.Unmarshal(b, &m.speakers); err != nil || m.speakers == nil {
+		m.speakers = map[string]bool{}
+	}
+}
+
+func saveSpeakers(dir string, speakers map[string]bool) {
+	if len(speakers) == 0 {
+		return
+	}
+	b, _ := json.Marshal(speakers)
+	if err := os.WriteFile(filepath.Join(dir, "speakers.json"), b, 0o600); err != nil {
+		log.Printf("homekit: %v", err)
+	}
+}
+
 // rebuild builds the running bridge again with the same config.
 func (m *Manager) rebuild() {
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.mu.Lock()
-	on := m.cfg != nil && m.cfg.HomeKit != nil
+	// key, not cfg: Stop leaves cfg as it was, and a rebuild timed before
+	// a Stop must not start the bridge again after it.
+	on := m.key != ""
 	m.mu.Unlock()
 	if !on {
 		return
@@ -306,7 +386,7 @@ func (m *Manager) Status() Status {
 // keptOnReset are the files a reset leaves: the code a person may have
 // written down, the setup id beside it, and the accessory ids, so rooms
 // set up again find the same cameras in the same places.
-var keptOnReset = map[string]bool{"setup-code": true, "setup-id": true, "accessory-ids.json": true, "doorbells.json": true}
+var keptOnReset = map[string]bool{"setup-code": true, "setup-id": true, "accessory-ids.json": true, "doorbells.json": true, "speakers.json": true}
 
 // Reset forgets every pairing and the bridge's identity, so the Home app
 // sees a new accessory and can add it again. The old one stays in the Home

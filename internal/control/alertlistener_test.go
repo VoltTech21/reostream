@@ -20,9 +20,9 @@ func TestAnAlertListenerRunsTheRelayWithoutMQTT(t *testing.T) {
 	}
 	s := newTestServer(t, noCamera(Options{ConfigPath: path, AllowNoPassword: true}))
 	s.syncRelay()
-	relay.mu.Lock()
-	off := relay.handle == nil
-	relay.mu.Unlock()
+	s.relay.mu.Lock()
+	off := s.relay.handle == nil
+	s.relay.mu.Unlock()
 	if !off {
 		t.Fatal("the relay runs with nothing to send to")
 	}
@@ -34,9 +34,9 @@ func TestAnAlertListenerRunsTheRelayWithoutMQTT(t *testing.T) {
 		s.syncRelay()
 	})
 	s.syncRelay()
-	relay.mu.Lock()
-	h := relay.handle
-	relay.mu.Unlock()
+	s.relay.mu.Lock()
+	h := s.relay.handle
+	s.relay.mu.Unlock()
 	if h == nil {
 		t.Fatal("the relay is off with a listener set")
 	}

@@ -31,6 +31,12 @@
 <label><input type="checkbox" name="battery" value="1"{{if .Battery}} checked{{end}}> sleeps until watched</label>
 <label><input type="checkbox" name="wake_on_rtsp" value="1"{{if .WakeOnRTSP}} checked{{end}}> RTSP readers wake it</label>
 </div>{{end}}
+{{if or .HubCam .UID}}<div class="camlist-streams" role="group" aria-label="Power">
+<span class="label">Power</span>
+<input type="hidden" name="always_on_field" value="1">
+<label><input type="checkbox" name="always_on" value="1"{{if .AlwaysOn}} checked{{end}}> on a power adapter: stream all the time</label>
+<span class="hint">For a battery camera on constant power only. On a battery, even with solar, it drains the camera in days.</span>
+</div>{{end}}
 <button type="submit">Save and apply</button>
 </form>
 </section>

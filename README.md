@@ -268,6 +268,9 @@ and writing settings and what to watch out for.
 - `docs/protocol.md`: what the Baichuan wire actually does
 - `docs/measurements.md`: how every number above was measured
 
+reostream is free and always will be. If it saved you some headaches, you can
+[buy me a coffee](https://buymeacoffee.com/volttech21).
+
 ## License
 
 AGPL v3. Free to use, run and modify. If you distribute a modified version or run one as a
