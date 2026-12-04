@@ -252,12 +252,79 @@ func (l *limiter) apply(pcm []int16, gain float64, rate int) []int16 {
 }
 
 // resampler converts between sample rates by linear interpolation, carrying
-// its position across calls so packet boundaries do not click. Speech
-// through a doorbell speaker does not need better than this.
+// its position across calls so packet boundaries do not click. Going down
+// in rate it first low-passes below the new rate's limit: without that,
+// interpolation keeps every third sample of 48 kHz and everything between
+// 8 and 24 kHz, the hiss of an "s", folds back into the camera's band as a
+// whistle (a 10 kHz tone came out at full level as 6 kHz). Firefox ESR 140
+// sends 48 kHz where Chrome resamples to 16 kHz itself (#55); with the
+// filter both reach the camera alike.
 type resampler struct {
 	pos  float64 // position of the next output sample, in input samples, relative to last
 	last int16   // the final sample of the previous call
 	init bool
+
+	lp lowpass
+}
+
+// lowpass is a windowed-sinc FIR, kept with the input it has not finished
+// with so it runs across calls as over one stream.
+type lowpass struct {
+	inRate, outRate int
+	taps            []float64
+	hist            []float64 // the last len(taps)-1 input samples
+}
+
+// lowpassTaps is 16 taps per step of the ratio, plus one: 49 for 48 to
+// 16 kHz, a millisecond of delay, and stopband well below -40 dB.
+func lowpassTaps(inRate, outRate int) []float64 {
+	ratio := int(math.Ceil(float64(inRate) / float64(outRate)))
+	n := 16*ratio + 1
+	// Cut at 90% of the new rate's Nyquist, so speech up to about 7 kHz
+	// at 16 kHz is kept whole.
+	fc := 0.45 * float64(outRate) / float64(inRate)
+	taps := make([]float64, n)
+	m := float64(n-1) / 2
+	var sum float64
+	for i := range taps {
+		x := float64(i) - m
+		v := 2 * fc
+		if x != 0 {
+			v = math.Sin(2*math.Pi*fc*x) / (math.Pi * x)
+		}
+		// Blackman window.
+		w := 0.42 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(n-1)) + 0.08*math.Cos(4*math.Pi*float64(i)/float64(n-1))
+		taps[i] = v * w
+		sum += taps[i]
+	}
+	for i := range taps {
+		taps[i] /= sum
+	}
+	return taps
+}
+
+func (f *lowpass) apply(in []int16, inRate, outRate int) []int16 {
+	if f.taps == nil || f.inRate != inRate || f.outRate != outRate {
+		f.inRate, f.outRate = inRate, outRate
+		f.taps = lowpassTaps(inRate, outRate)
+		f.hist = make([]float64, len(f.taps)-1)
+	}
+	n := len(f.taps)
+	buf := make([]float64, 0, len(f.hist)+len(in))
+	buf = append(buf, f.hist...)
+	for _, v := range in {
+		buf = append(buf, float64(v))
+	}
+	out := make([]int16, len(in))
+	for i := range in {
+		var acc float64
+		for k, t := range f.taps {
+			acc += t * buf[i+n-1-k]
+		}
+		out[i] = int16(max(-32768, min(32767, math.Round(acc))))
+	}
+	copy(f.hist, buf[len(buf)-len(f.hist):])
+	return out
 }
 
 // convert appends in, at inRate, to out at outRate.
@@ -267,6 +334,9 @@ func (r *resampler) convert(out, in []int16, inRate, outRate int) []int16 {
 	}
 	if inRate == outRate || inRate <= 0 {
 		return append(out, in...)
+	}
+	if inRate > outRate {
+		in = r.lp.apply(in, inRate, outRate)
 	}
 	if !r.init {
 		r.last, r.init = in[0], true

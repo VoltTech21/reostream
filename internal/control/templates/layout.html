@@ -30,15 +30,26 @@
 <h2>Cameras</h2>
 <ul class="cameras">
 {{range fleet}}
-<li><a href="{{base}}/cameras/{{.Name}}"><span class="dot state-{{.State}}" style="background:currentColor"></span>{{.Name}}</a></li>
+<li><a href="{{base}}/cameras/{{.Name}}" data-rail="{{.Name}}"><span class="dot state-{{.State}}" style="background:currentColor"></span>{{.Name}}</a></li>
 {{end}}
 </ul>
 </nav>
 {{end}}
 </div>
 <main>
+{{if not (or (eq .Title "Sign in") (eq .Title "Claim this install"))}}{{with whatsNew}}
+<section class="whatsnew" aria-label="What's new">
+<div class="whatsnew-head"><h2>What's new since {{.Since}}</h2>
+<form method="post" action="{{base}}/whatsnew/dismiss"><button type="submit" class="quiet">Dismiss</button></form></div>
+<ul>
+{{range .Releases}}<li><a class="mono" href="https://github.com/VoltTech21/reostream/releases/tag/v{{.Version}}" target="_blank" rel="noopener noreferrer">{{.Version}}</a> {{.Text}}</li>
+{{end}}</ul>
+{{if .More}}<p class="hint">And {{.More}} earlier releases: <a href="https://github.com/VoltTech21/reostream/releases" target="_blank" rel="noopener noreferrer">all release notes</a>.</p>{{end}}
+</section>
+{{end}}{{end}}
 {{template "body" .}}
 </main>
+{{if not (or (eq .Title "Sign in") (eq .Title "Claim this install"))}}<script src="{{base}}/assets/livestatus.js"></script>{{end}}
 <script>
 // The rail is the same markup on every page; which entry is current is
 // worked out from the URL rather than passed down by every handler.

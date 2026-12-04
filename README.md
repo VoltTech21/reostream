@@ -204,6 +204,7 @@ Reported working by users (thank you!):
 | Duo PoE | video (Frigate) | Reddit |
 | Duo 2 PoE (v3.0.0.5586) | video (main and sub, Frigate) | GitHub #25, #33, Reddit |
 | E1 Outdoor | video (Frigate) | Reddit |
+| E1 Outdoor SE PoE | video | Facebook |
 | FE-W | video (Frigate) | Reddit |
 | CX810 (v3.1.0.6126) | video, audio | Reddit |
 | RLC-522 (v3.0.0.757, 4 cameras) | video (main and sub, Frigate) | GitHub #35, #40 |
@@ -218,6 +219,7 @@ Reported working by users (thank you!):
 | Argus MagiCam (battery) | video, snapshots (a camera bound to a Reolink cloud account has to be set up local only) | GitHub #28, Reddit |
 | Argus Solar (battery, v3.0.0.6390) | video | GitHub #28, #30 |
 | Duo 3 PoE (v3.2.0.5770) | video (main, sub, extern), audio | Reddit |
+| Duo 3V PoE | video | Facebook |
 | RLC-1224A (12 MP, 3 cameras) | video at full resolution (Frigate) | Reddit |
 | RLC-410W (v3.0.0.331) | video | GitHub Discussion #11 |
 | D400 | video (main only) | Reddit |

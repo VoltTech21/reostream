@@ -48,6 +48,7 @@
     c.scrollIntoView({block: 'nearest'});
     now.textContent = c.dataset.start.replace('T', ' ') + ' → ' + c.dataset.end.slice(11);
     dl.href = url(c, true); dl.hidden = false;
+    del.hidden = !c.dataset.talk; confirmBox.hidden = true;
     stop();
     if (c.dataset.saved) {
       // Saved here: a plain file the browser plays and seeks on its own.
@@ -75,6 +76,22 @@
     video.hidden = false;
     video.addEventListener('playing', function once() { video.removeEventListener('playing', once); empty.hidden = true; });
     if (window.reostreamAudio) reostreamAudio.play(video); else video.play().catch(function () {});
+  }
+  // Talk recordings are reostream's own files, so they can be deleted
+  // here (#55); clips on the camera's card are the camera's business.
+  var del = document.getElementById('rec-del'), confirmBox = document.getElementById('rec-confirm');
+  function remove(form) {
+    fetch(base.replace(/\/clip$/, '/talk/delete'), {method: 'POST', body: new URLSearchParams(form)})
+      .then(function (r) { return r.ok ? location.reload() : r.text().then(function (t) { throw new Error(t); }); })
+      .catch(function (err) { confirmBox.hidden = true; now.textContent = 'Could not delete: ' + err.message; });
+  }
+  if (del) {
+    del.addEventListener('click', function () { confirmBox.hidden = false; del.hidden = true; });
+    document.getElementById('rec-del-no').addEventListener('click', function () { confirmBox.hidden = true; del.hidden = false; });
+    document.getElementById('rec-del-one').addEventListener('click', function () {
+      if (cur >= 0 && clips[cur].dataset.talk) { stop(); remove({f: clips[cur].dataset.talk}); }
+    });
+    document.getElementById('rec-del-all').addEventListener('click', function () { stop(); remove({all: '1'}); });
   }
   clips.forEach(function (c, i) { c.addEventListener('click', function () { play(i); }); });
   spans.forEach(function (s) { s.addEventListener('click', function () { play(+s.dataset.i); }); });

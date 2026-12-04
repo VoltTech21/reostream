@@ -313,3 +313,32 @@ func TestDashboardBitrateRendersAsMbps(t *testing.T) {
 		t.Fatal("dashboard rendered the raw bits-per-second value instead of Mbps")
 	}
 }
+
+// The pages' live status carries each camera's state and its streams'
+// numbers, from memory, and no address or password.
+func TestLiveStatusCarriesStateAndStreams(t *testing.T) {
+	cfg := "listen = \"0.0.0.0:8560\"\n\n[control]\nlisten = \"0.0.0.0:8562\"\nallow_no_password = true\n" +
+		"\n[[camera]]\nname = \"lounge\"\naddress = \"192.0.2.29\"\nusername = \"admin\"\npassword = \"hunter2\"\n" +
+		"streams = [\"main\", \"sub\"]\n"
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts := newTestServer(t, control.Options{
+		AllowNoPassword: true,
+		ConfigPath:      path,
+		Status: fixedStatus{
+			"lounge/main": {Connected: true, Streaming: true, FPS: 20},
+			"lounge/sub":  {Connected: true, Streaming: true, FPS: 15},
+		},
+	})
+	body := getBody(t, ts, "/status/live")
+	for _, want := range []string{`"name":"lounge"`, `"state":"streaming"`, `"label":"healthy"`, `"stream":"sub"`, `"fps":15`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("live status lacks %s:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "192.0.2.29") || strings.Contains(body, "hunter2") {
+		t.Fatalf("live status has the address or password:\n%s", body)
+	}
+}

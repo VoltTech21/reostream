@@ -130,10 +130,11 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 	// The page has no RTSP field. With RTSP on, serve every stream the
 	// camera pulls; reading the missing field as "none" dropped the
 	// camera from RTSP on every edit. A battery camera serves only its
-	// presence stream, /<camera>, so main is all it lists.
+	// presence stream, /<camera>, so main is all it lists, unless it is
+	// always on (#68).
 	if _, ok := form["rtsp"]; !ok && cfg.RTSP != nil {
 		cam.RTSP = append([]string(nil), cam.Streams...)
-		if cam.Sleeps() {
+		if cam.Sleeps() && !cam.AlwaysOn {
 			cam.RTSP = []string{"main"}
 		}
 	}

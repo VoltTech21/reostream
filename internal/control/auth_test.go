@@ -5,6 +5,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/VoltTech21/reostream/internal/control"
@@ -118,5 +119,36 @@ func TestSessionTokensDifferBetweenLogins(t *testing.T) {
 	}
 	if a, b := tok(), tok(); a == b {
 		t.Fatal("two logins produced the same session token")
+	}
+}
+
+// The session cookie is Secure when the page was reached over https (here
+// through a proxy that says so) and not on plain http, where a Secure
+// cookie would never be stored and signing in would fail.
+func TestSessionCookieIsSecureOnlyOverHTTPS(t *testing.T) {
+	ts := newTestServer(t, control.Options{Password: "hunter2"})
+	login := func(proto string) *http.Cookie {
+		req, _ := http.NewRequest("POST", ts.URL+"/login", strings.NewReader("password=hunter2"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		for _, ck := range resp.Cookies() {
+			return ck
+		}
+		t.Fatal("no session cookie")
+		return nil
+	}
+	if login("").Secure {
+		t.Fatal("plain http got a Secure cookie, which the browser would drop")
+	}
+	if !login("https").Secure {
+		t.Fatal("https did not get a Secure cookie")
 	}
 }

@@ -103,11 +103,20 @@ func diff(camera string, now time.Time, a, b State) []Change {
 // calls fn for every change. A lost connection ends whatever was on, so a
 // listener is never left believing motion continues.
 func Watch(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), fn func(Change)) {
+	WatchLight(ctx, camera, dial, fn, nil)
+}
+
+// WatchLight is Watch that also calls light with the floodlight's state
+// from each floodlight report (291) the camera pushes on the same session:
+// one after login, and one each time the light goes on or off, by command,
+// motion, schedule or the Reolink app. That is the light now, which the
+// page and Home Assistant otherwise only knew as of their last look.
+func WatchLight(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), fn func(Change), light func(camera string, on bool)) {
 	var cur State
 	backoff := 2 * time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		err := follow(ctx, camera, dial, &cur, fn)
+		err := follow(ctx, camera, dial, &cur, fn, light)
 		for _, c := range diff(camera, time.Now(), cur, State{}) {
 			fn(c)
 		}
@@ -130,7 +139,7 @@ func Watch(ctx context.Context, camera string, dial func(context.Context) (*baic
 	}
 }
 
-func follow(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), cur *State, fn func(Change)) error {
+func follow(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), cur *State, fn func(Change), light func(string, bool)) error {
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	conn, err := dial(dctx)
 	cancel()
@@ -157,6 +166,18 @@ func follow(ctx context.Context, camera string, dial func(context.Context) (*bai
 		case m, ok := <-conn.Messages():
 			if !ok {
 				return conn.Err()
+			}
+			if m.Header.MsgID == baichuan.MsgIDFloodlightReport {
+				if light != nil {
+					if list, err := baichuan.ParseFloodlightReport(m.XML); err == nil {
+						for _, f := range list {
+							if f.Channel == conn.Channel() {
+								light(camera, f.On())
+							}
+						}
+					}
+				}
+				continue
 			}
 			if !baichuan.IsAlarmEvent(m) {
 				continue

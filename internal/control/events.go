@@ -295,6 +295,7 @@ func (s *Server) syncRelay() {
 		s.relay.cancel()
 		s.relay.cancel = nil
 	}
+	s.lights.dropLive()
 	// The old relay's connection is closed before this one's opens, so
 	// that its "offline" reaches Home Assistant before this one's "online"
 	// rather than after it.
@@ -414,7 +415,17 @@ func (s *Server) syncRelay() {
 		if err != nil {
 			continue
 		}
-		go alarms.Watch(ctx, name, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle)
+		go alarms.WatchLight(ctx, name, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle, func(camera string, on bool) {
+			if ctx.Err() != nil {
+				return
+			}
+			s.lightPushed(camera, on)
+			// Home Assistant's light follows the light itself, not only
+			// reostream's own commands.
+			if mq != nil {
+				mq.Publish(prefix+"/"+camera+"/light", []byte(haOnOff(on)), 0, true)
+			}
+		})
 	}
 	log.Printf("control: relaying alerts from %d cameras (mqtt %q, frigate %q, homekit %v)", len(names), ev.MQTT, ev.Frigate, listen != nil)
 }

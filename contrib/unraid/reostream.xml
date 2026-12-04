@@ -6,6 +6,8 @@
   <Network>host</Network>
   <Privileged>false</Privileged>
   <Support>https://github.com/VoltTech21/reostream/issues</Support>
+  <DonateText>reostream is free and always will be. If it saved you some headaches, you can buy me a coffee.</DonateText>
+  <DonateLink>https://buymeacoffee.com/volttech21</DonateLink>
   <Project>https://github.com/VoltTech21/reostream</Project>
   <Overview>Stable Reolink streams for Frigate, go2rtc or any recorder. reostream talks to Reolink cameras over their own protocol (port 9000, the one the Reolink app and NVR use) instead of their RTSP server, and serves the video back out as RTSP and HTTP. That avoids the dropped frames and smearing of the cameras' RTSP server, and gets you full-res 4K main streams. Also changes camera settings (lights, time, defaults) from one page.&#xD;
 &#xD;

@@ -617,3 +617,27 @@ func TestCamerasPageShowsThePowerRow(t *testing.T) {
 		t.Fatalf("the camera without always_on is not unticked:\n%s", body)
 	}
 }
+
+// Saved from the page, an always-on battery camera serves every stream it
+// pulls over RTSP, like a wired camera; one that sleeps serves only its
+// presence stream (#68).
+func TestFormAlwaysOnBatteryServesItsStreamsOverRTSP(t *testing.T) {
+	cfg := &config.Config{RTSP: &config.RTSPConfig{Listen: ":8554"}, Cameras: []config.Camera{
+		{Name: "pergola", Address: "1.1.1.1", UID: "95270000TESTUID1", Password: "x"},
+	}}
+	form := url.Values{"name": {"pergola"}, "address": {"1.1.1.1"}, "password": {passwordUnchanged},
+		"streams": {"main", "sub"}, "always_on_field": {"1"}, "always_on": {"1"}}
+	if err := applyCameraForm(cfg, form); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Cameras[0].RTSP; !slices.Equal(got, []string{"main", "sub"}) {
+		t.Fatalf("always on: rtsp %v, want main and sub", got)
+	}
+	form.Del("always_on")
+	if err := applyCameraForm(cfg, form); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Cameras[0].RTSP; !slices.Equal(got, []string{"main"}) {
+		t.Fatalf("sleeping: rtsp %v, want only main", got)
+	}
+}

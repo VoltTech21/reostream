@@ -367,6 +367,26 @@
         .then(function () { flood.disabled = false; });
     });
   }
+  // The light changes by itself too (a motion timer, the schedule, the
+  // Reolink app), so the button follows it while the page is in view.
+  // reostream answers from the camera's own report when its alert
+  // connection runs, else reads the light, at most every 10 seconds.
+  if (flood && box.dataset.battery !== '1') {
+    setInterval(function () {
+      if (document.hidden || flood.disabled) return;
+      fetch(pageBase + '/cameras/' + encodeURIComponent(flood.dataset.camera) + '/floodlight/now', {credentials: 'same-origin'})
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (st) {
+          if (!st || !st.known || flood.disabled) return;
+          var lit = flood.getAttribute('aria-pressed') === 'true';
+          if (st.lit === lit) return;
+          // Lit by itself, the button puts it out by returning it to
+          // what it does on its own (data-was, from the page's load).
+          flood.setAttribute('aria-pressed', st.lit ? 'true' : 'false');
+        })
+        .catch(function () {});
+    }, 5000);
+  }
   // Siren: one press sounds it once, for about 3 seconds; it stops by
   // itself.
   var siren = document.getElementById('live-siren');

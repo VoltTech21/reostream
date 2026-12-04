@@ -330,9 +330,11 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 	// A battery camera's presence stream: what a recorder reads instead of
 	// the camera, so it can stay open around the clock. See internal/presence.
 	if rtspSrv != nil {
+		// Only a camera that sleeps: an always-on one serves its streams
+		// like a wired camera, so a missing one is a plain "turn it on".
 		rtspSrv.SetBattery(func(camera string) bool {
-			c, ok := sup.CameraConfig(camera)
-			return ok && c.Sleeps
+			h, ok := sup.Hub(camera + "/main")
+			return ok && h.OnDemand()
 		})
 		// wake_on_rtsp: a reader of the presence stream wakes the camera.
 		sup.AttachRTSPReaders(func(camera string) int {

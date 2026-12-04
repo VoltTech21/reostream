@@ -16,7 +16,7 @@
 </label>
 {{if .Next}}<a class="camhead-step camhead-next" href="{{at (.SwitchHref .Next)}}" data-key="]" aria-label="Next camera: {{.Next}}">&#8250;</a>{{end}}
 <span class="camhead-facts">
-<span class="statebadge state-{{.State}}"><span class="dot" style="background:currentColor"></span>{{stateLabel .State}}</span>
+<span class="statebadge state-{{.State}}" data-badge="{{.Name}}"><span class="dot" style="background:currentColor"></span><span class="statebadge-label">{{stateLabel .State}}</span></span>
 {{with .Model}}<span>{{.}}</span>{{end}}
 <a class="mono camhead-ip" href="http://{{.Address}}" target="_blank" rel="noopener noreferrer" title="Open the camera's own page">{{.Address}}&nbsp;&#8599;</a>
 {{with .Firmware}}<span class="mono">{{.}}</span>{{end}}

@@ -39,6 +39,7 @@ func TestOnlyTheListedAssetsAreEmbedded(t *testing.T) {
 		"assets/fisheye.js",
 		"assets/fisheyeview.js",
 		"assets/live.js",
+		"assets/livestatus.js",
 		"assets/README.md",
 		"assets/mpegts.js",
 		"assets/mpegts.js.LICENSE.txt",

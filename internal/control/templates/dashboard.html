@@ -63,7 +63,7 @@
 <div class="card camcard" data-camera="{{$camera}}">
 <div class="camcard-tile">
 {{template "cameravideo" .}}
-<span class="tile-state state-{{.State}}"><span class="d"></span>{{stateLabel .State}}</span>
+<span class="tile-state state-{{.State}}"><span class="d"></span><span class="tile-state-label">{{stateLabel .State}}</span></span>
 {{if and .Tile.Battery (ge .Tile.Level 0)}}<span class="tile-battery{{if lt .Tile.Level 20}} low{{end}}" title="Battery">{{.Tile.Level}}%</span>{{end}}
 <a class="tile-name" href="{{base}}/cameras/{{$camera}}"><span class="dot state-{{.State}}"></span>{{$camera}}</a>
 </div>
@@ -82,12 +82,12 @@
 {{if .Streams}}
 <div class="streams">
 {{range .Streams}}
-<div class="streamline">
+<div class="streamline" data-stream="{{.Stream}}">
 <span class="stream-name"><span class="dot state-{{.State}}" style="background:currentColor"></span>{{.Stream}}</span>
 {{if .Codec}}<span class="dim">{{.Codec}}</span>{{end}}
-<span>{{printf "%.1f" .FPS}} fps</span>
-<span>{{.MbpsBitrate}} Mb</span>
-{{if .LastError}}<span title="last error: {{.LastError}}">{{.Restarts}} restarts &#9432;</span>{{end}}
+<span class="s-fps">{{printf "%.1f" .FPS}} fps</span>
+<span class="s-mb">{{.MbpsBitrate}} Mb</span>
+<span class="s-restarts"{{if .LastError}} title="last error: {{.LastError}}"{{else}} hidden{{end}}>{{.Restarts}} restarts &#9432;</span>
 </div>
 {{end}}
 </div>

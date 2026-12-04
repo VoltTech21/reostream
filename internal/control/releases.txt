@@ -1,0 +1,13 @@
+0.2.21	The floodlight button and camera health update live, here and in Home Assistant. Talk from the page works in Firefox ESR (Debian 12) and sounds the same in every browser. Battery cameras kept always on serve main and sub to Frigate like a wired camera. Delete talk recordings, US dates on the Logs page, and talk problems shown in the log.
+0.2.20	A Power switch for battery cameras on a power adapter. Talk from the page stays connected and saves whole conversations. Apple Home shows the talk button only on cameras with a speaker.
+0.2.19	Two-way talk for cameras behind an NVR or Home Hub. The talk echo cut follows the room.
+0.2.18	Talking through a camera no longer brings your own voice back. Clearer talk from Frigate.
+0.2.17	The camera's sound as Opus for go2rtc's WebRTC. Sharper Apple Home live view.
+0.2.16	Talk in Apple Home and on the page without hearing yourself.
+0.2.15	Sound and talk in Apple Home, and Reolink doorbells ring in the Home app.
+0.2.14	Apple Home (HomeKit) with live video, pictures and motion sensors. Save talk to Recordings.
+0.2.13	An NVR channel no longer stays dark after it comes back. Battery cameras report person, vehicle and animal.
+0.2.12	Lower live delay in the browser.
+0.2.11	reostream shows up in Home Assistant's Updates.
+0.2.10	Battery cameras behind a Home Hub sleep until watched. Lighter on CPU and memory.
+0.2.9	Battery camera motion, and RTSP plays in browsers through go2rtc.

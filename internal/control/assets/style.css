@@ -402,6 +402,23 @@ details.help > p { font: 400 12.5px/1.6 var(--sans); color: var(--dim); margin: 
 
 .warning { color: var(--warn); font-size: 12.5px; margin: .25rem 0; }
 
+/* What's new: shown once after an update, until dismissed (whatsnew.go). */
+
+.whatsnew {
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+}
+.whatsnew-head { display: flex; align-items: center; gap: 12px; }
+.whatsnew-head h2 { flex: 1 1 auto; margin: 0; font-size: 14px; }
+.whatsnew ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.whatsnew li { display: flex; gap: 10px; min-width: 0; }
+.whatsnew li a { flex: 0 0 3.6em; }
+
 /* The flash a write leaves behind. */
 
 .flash {
@@ -1851,3 +1868,5 @@ polyline.rule-shape { fill: none; }
 .hk-qr { width: 168px; height: 168px; flex: none; border-radius: 6px; }
 .hk-code { font-size: 26px; letter-spacing: .08em; margin: 4px 0 10px; }
 .hint.bad { color: var(--bad); }
+.rec-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.rec-confirm #rec-del-one, .rec-confirm #rec-del-all { color: var(--bad); }

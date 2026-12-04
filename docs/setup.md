@@ -783,13 +783,17 @@ camera has finished recording it.
 A battery camera on constant power (a plug-in adapter, not solar) can stream around the
 clock like a wired camera. Tick **on a power adapter: stream all the time** in its Power row
 on Settings > Cameras, or add `always_on = true` to it: reostream keeps it awake with nobody
-watching and no 5-minute limit, so the presence stream is live all the time.
+watching and no 5-minute limit. Its streams are then served like a wired camera's: every
+stream in its `rtsp` list over RTSP (`/backyard`, `/backyard_sub`) and its `.ts` links, so
+Frigate can record main and detect on sub.
 
 ```toml
 [[camera]]
 name = "backyard"
 uid = "9527000N031XXXXX"
 always_on = true
+streams = ["main", "sub"]
+rtsp = ["main", "sub"]
 ```
 
 Off by default. On a battery, even with solar, it drains the camera in days.

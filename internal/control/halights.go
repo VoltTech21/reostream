@@ -158,6 +158,7 @@ func (s *Server) handleCommand(ctx context.Context, mq *mqtt.Client, prefix, cam
 			log.Printf("control: %s: floodlight command %q is not ON or OFF", camera, payload)
 			return
 		}
+		defer s.lights.forget(camera)
 		st, reported, err := s.setFloodlightBC(ctx, cam, payload == "ON")
 		if err != nil {
 			log.Printf("control: %s: floodlight %s: %v", camera, payload, err)

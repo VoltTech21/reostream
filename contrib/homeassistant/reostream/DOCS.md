@@ -99,3 +99,5 @@ your cameras' passwords, so encrypt backups you store elsewhere. Clips the camer
 
 The full setup guide, battery cameras, alerts and the config file are documented at
 <https://github.com/VoltTech21/reostream/blob/main/docs/setup.md>.
+
+reostream is free and always will be. If it saved you some headaches, you can [buy me a coffee](https://buymeacoffee.com/volttech21).

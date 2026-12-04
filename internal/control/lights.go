@@ -232,6 +232,8 @@ func (s *Server) confirmFloodlight(ctx context.Context, cam Camera, want string)
 // request; by the time this runs, the person has already been asked.
 func (s *Server) serveApplyFloodlight(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	// What the page's poll last read is out of date once this runs.
+	defer s.lights.forget(name)
 	cam, err := s.byName(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)

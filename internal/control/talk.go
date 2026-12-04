@@ -3,7 +3,9 @@ package control
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -81,8 +83,17 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	log.Printf("control: %s: talk from the page started (%d Hz from the browser, %d Hz to the camera)", cam.Name, rate, sess.Rate())
+	// How much sound the page sent, and how loud: "talking" on the page
+	// with none arriving here was #55, and the log could not tell it from
+	// a camera that would not play it.
+	var samples int64
+	peak := 0
 	defer func() {
-		log.Printf("control: %s: talk from the page ended after %s", cam.Name, time.Since(started).Round(time.Second))
+		heard := "no sound from the browser"
+		if samples > 0 {
+			heard = fmt.Sprintf("%.1f s of sound from the browser, loudest %s", float64(samples)/float64(rate), dbfs(peak))
+		}
+		log.Printf("control: %s: talk from the page ended after %s, %s", cam.Name, time.Since(started).Round(time.Second), heard)
 	}()
 	defer sess.Close()
 	sess.SetGain(cam.TalkGainDB)
@@ -124,18 +135,35 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 	// the session, so a refused talk saves nothing.
 	var rec *talkRecording
 	tried := false
+	notes := 0
 	for {
 		mt, data, err := ws.ReadMessage()
 		if err != nil {
 			return
 		}
 		if mt != websocket.BinaryMessage {
+			// The page reports how its microphone was set up, once per
+			// session; a few lines at most, so a page cannot fill the log.
+			if notes < 3 && len(data) > 0 {
+				notes++
+				if len(data) > 300 {
+					data = data[:300]
+				}
+				log.Printf("control: %s: talk: the page says %q", cam.Name, data)
+			}
 			continue
 		}
 		pcm := make([]int16, len(data)/2)
 		for i := range pcm {
-			pcm[i] = int16(binary.LittleEndian.Uint16(data[i*2:]))
+			v := int16(binary.LittleEndian.Uint16(data[i*2:]))
+			pcm[i] = v
+			if a := int(v); a > peak {
+				peak = a
+			} else if -a > peak {
+				peak = -a
+			}
 		}
+		samples += int64(len(pcm))
 		if err := sess.Write(rate, pcm); err != nil {
 			log.Printf("control: %s: talk from the page stopped: %v", cam.Name, err)
 			say("talk stopped: " + err.Error())
@@ -148,4 +176,58 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 			rec.Heard()
 		}
 	}
+}
+
+// dbfs is a 16 bit sample's level in dB below full scale.
+func dbfs(peak int) string {
+	if peak <= 0 {
+		return "silent"
+	}
+	db := math.Round(20 * math.Log10(float64(peak)/32768))
+	if db >= 0 {
+		return "0 dBFS (full scale)"
+	}
+	return fmt.Sprintf("%.0f dBFS", db)
+}
+
+// talkReports bounds how often pages can write to the log through
+// serveTalkReport: a few problems a minute is plenty.
+var talkReports struct {
+	sync.Mutex
+	at []time.Time
+}
+
+// serveTalkReport logs a problem the camera page's Talk button ran into in
+// the browser (talk.js report), so it shows on the Logs page under the
+// camera instead of only in the browser's console (#55).
+func (s *Server) serveTalkReport(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.byName(r.PathValue("name"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	talkReports.Lock()
+	now := time.Now()
+	kept := talkReports.at[:0]
+	for _, t := range talkReports.at {
+		if now.Sub(t) < time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	talkReports.at = kept
+	full := len(kept) >= 20
+	if !full {
+		talkReports.at = append(talkReports.at, now)
+	}
+	talkReports.Unlock()
+	if full {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	msg := r.FormValue("m")
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	log.Printf("control: %s: talk: the page says %q", cam.Name, msg)
+	w.WriteHeader(http.StatusNoContent)
 }

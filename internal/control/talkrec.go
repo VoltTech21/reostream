@@ -1,6 +1,7 @@
 package control
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -188,6 +189,56 @@ func talkClips(configPath, camera string) []talkClip {
 	return out
 }
 
+// serveTalkDelete deletes one talk recording (f, as serveTalkClip takes
+// it) or, with all=1, every one of the camera's. They are reostream's own
+// files in the data folder, and a test session or two adds up (#55).
+func (s *Server) serveTalkDelete(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.byName(r.PathValue("name"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	root := talkDir(s.opts.ConfigPath, cam.Name)
+	var paths []string
+	if r.FormValue("all") == "1" {
+		for _, c := range talkClips(s.opts.ConfigPath, cam.Name) {
+			paths = append(paths, filepath.Join(root, filepath.FromSlash(c.Rel)))
+		}
+	} else {
+		p, ok := talkPath(root, r.FormValue("f"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		paths = []string{p}
+	}
+	n := 0
+	for _, p := range paths {
+		if err := os.Remove(p); errors.Is(err, fs.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		} else if err != nil {
+			log.Printf("control: %s: could not delete talk recording %s: %v", cam.Name, filepath.Base(p), err)
+			http.Error(w, "could not delete "+filepath.Base(p)+": "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		n++
+	}
+	log.Printf("control: %s: deleted %d talk recording(s)", cam.Name, n)
+	fmt.Fprintf(w, "deleted %d\n", n)
+}
+
+// talkPath is the file a talk recording's f names under root, refusing
+// anything outside it or not named like one.
+func talkPath(root, f string) (string, bool) {
+	rel := filepath.FromSlash(filepath.Clean("/" + f))
+	p := filepath.Join(root, rel)
+	if !strings.HasPrefix(p, root+string(filepath.Separator)) || !talkStamp.MatchString(p) {
+		return "", false
+	}
+	return p, true
+}
+
 // serveTalkClip serves one talk recording, to the player or as a download.
 func (s *Server) serveTalkClip(w http.ResponseWriter, r *http.Request) {
 	cam, err := s.byName(r.PathValue("name"))
@@ -195,10 +246,8 @@ func (s *Server) serveTalkClip(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	root := talkDir(s.opts.ConfigPath, cam.Name)
-	rel := filepath.FromSlash(filepath.Clean("/" + r.URL.Query().Get("f")))
-	p := filepath.Join(root, rel)
-	if !strings.HasPrefix(p, root+string(filepath.Separator)) || !talkStamp.MatchString(p) {
+	p, ok := talkPath(talkDir(s.opts.ConfigPath, cam.Name), r.URL.Query().Get("f"))
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}

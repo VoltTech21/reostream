@@ -10,8 +10,9 @@
 <input type="search" id="log-q" placeholder="Search" aria-label="Search the log">
 <button type="button" class="seg-toggle" id="log-prob" aria-pressed="false">Problems only</button>
 <button type="button" class="seg-toggle" id="log-follow" aria-pressed="true">Following</button>
+<button type="button" class="quiet" id="log-date" title="Date format on this page">12/31/2026</button>
 <button type="button" class="quiet" id="log-copy">Copy</button>
-<button type="button" class="quiet" id="log-dl">Download</button>
+<button type="button" class="quiet" id="log-dl" data-header="{{.Header}}">Download</button>
 <button type="button" class="quiet" id="log-clear">Clear</button>
 </div>
 </div>
@@ -36,13 +37,36 @@
     return !t || l.toLowerCase().indexOf(t) !== -1;
   }
   function visible() { return lines.slice(clearedAt).filter(match).slice(-MAX); }
+
+  // Dates as this browser's person reads them: month/day/year with a 12
+  // hour clock, or the log's own year/month/day. Only the page changes;
+  // Copy and Download keep the log as written, the same for everyone.
+  var dateBtn = document.getElementById('log-date'), us;
+  try { us = localStorage.getItem('reostream.logDate'); } catch (e) {}
+  us = us ? us === 'us' : /^en-US$/i.test(navigator.language || '');
+  var STAMP = /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2})/;
+  function shown(l) {
+    if (!us) return l;
+    return l.replace(STAMP, function (_, y, mo, d, h, mi, s) {
+      var hh = +h % 12 || 12;
+      return mo + '/' + d + '/' + y + ' ' + hh + ':' + mi + ':' + s + ' ' + (+h < 12 ? 'AM' : 'PM');
+    });
+  }
+  function dateLabel() { dateBtn.textContent = us ? 'Dates: 12/31/2026' : 'Dates: 2026/12/31'; }
+  dateLabel();
+  dateBtn.addEventListener('click', function () {
+    us = !us;
+    try { localStorage.setItem('reostream.logDate', us ? 'us' : 'iso'); } catch (e) {}
+    dateLabel();
+    render();
+  });
   function render() {
     pending = false;
     var frag = document.createDocumentFragment();
     visible().forEach(function (l) {
       var d = document.createElement('div');
       d.className = PROB.test(l) ? 'll prob' : 'll';
-      d.textContent = l;
+      d.textContent = shown(l);
       frag.appendChild(d);
     });
     box.replaceChildren(frag);
@@ -85,7 +109,7 @@
   });
   document.getElementById('log-dl').addEventListener('click', function () {
     var a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([visible().join('\n') + '\n'], {type: 'text/plain'}));
+    a.href = URL.createObjectURL(new Blob([this.dataset.header + '\n' + visible().join('\n') + '\n'], {type: 'text/plain'}));
     a.download = 'reostream-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.log';
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);

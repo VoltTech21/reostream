@@ -10,6 +10,14 @@
   var status = document.getElementById('talk-status');
   var idle = 'Hold the button and speak.';
   function say(t) { status.textContent = t; }
+  // What went wrong here also goes to reostream's log, under the camera,
+  // so a problem report needs the log and not the browser's console (#55).
+  function report(msg) {
+    try {
+      fetch(pageBase + '/cameras/' + encodeURIComponent(btn.dataset.camera) + '/talk/report',
+        {method: 'POST', body: new URLSearchParams({m: msg + ' (' + navigator.userAgent + ')'})}).catch(function () {});
+    } catch (e) {}
+  }
 
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
     btn.disabled = true;
@@ -20,7 +28,7 @@
   }
 
   var ws = null, ctx = null, src = null, proc = null, stream = null, held = false;
-  var opening = false, playAt = 0;
+  var opening = false, playAt = 0, frames = 0;
 
   // The session stays open after the button is let go, until the page is
   // left or hidden, so pressing again is instant: a new one costs a login
@@ -96,6 +104,7 @@
       opening = false;
       closeAll();
       say('microphone refused: ' + err.message);
+      report('microphone refused: ' + err.message);
       return;
     }
     if (!held) {
@@ -105,13 +114,42 @@
       say(idle);
       return;
     }
+    // 16 kHz is what the camera takes, so the browser resamples the
+    // microphone into it here. A browser that will not connect a
+    // microphone to a context at another rate than its own (Firefox has
+    // said "different sample-rate is currently not supported") gets one at
+    // the microphone's rate instead, and reostream resamples; the rate goes
+    // to reostream with the socket. Firefox 161 takes 16 kHz (12-04).
+    var AC = window.AudioContext || window.webkitAudioContext;
+    var refused = '';
+    try {
+      ctx = new AC({ sampleRate: 16000 });
+      src = ctx.createMediaStreamSource(stream);
+    } catch (err) {
+      refused = err.message;
+      if (ctx) { ctx.close(); ctx = null; }
+      try {
+        ctx = new AC();
+        src = ctx.createMediaStreamSource(stream);
+      } catch (err2) {
+        closeAll();
+        say('microphone could not be used: ' + err2.message);
+        report('microphone could not be used: ' + err2.message);
+        return;
+      }
+    }
     muteLive();
-    ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
     playAt = 0;
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(proto + '//' + location.host + pageBase + '/cameras/' +
       encodeURIComponent(btn.dataset.camera) + '/talk?rate=' + Math.round(ctx.sampleRate));
     ws.binaryType = 'arraybuffer';
+    // For reostream's log: how the microphone was set up here.
+    ws.onopen = function () {
+      var t = stream.getAudioTracks()[0], st = t && t.getSettings ? t.getSettings() : {};
+      ws.send('microphone ' + (st.sampleRate || '?') + ' Hz, audio context ' + ctx.sampleRate + ' Hz' +
+        (refused ? ' (16 kHz refused: ' + refused + ')' : '') + ', ' + navigator.userAgent);
+    };
     ws.onmessage = function (m) {
       if (typeof m.data === 'string') {
         if (held || m.data.indexOf('talking') !== 0) say(m.data);
@@ -120,16 +158,21 @@
       }
     };
     ws.onclose = function () {
-      if (ws) { closeAll(); say('the camera connection closed'); }
+      if (!ws) return;
+      closeAll();
+      say('the camera connection closed');
+      // Firefox closes the socket as the page is being left, before
+      // pagehide runs; that is not a problem worth logging.
+      if (!leaving) report('the talk connection closed while the page was open');
     };
     opening = false;
 
-    src = ctx.createMediaStreamSource(stream);
     proc = ctx.createScriptProcessor(1024, 1, 1);
     proc.onaudioprocess = function (ev) {
       // Only while the button is held: between presses the session stays
       // open, but nothing is said.
       if (!held || !ws || ws.readyState !== 1) return;
+      frames++;
       var f = ev.inputBuffer.getChannelData(0);
       var out = new Int16Array(f.length);
       for (var i = 0; i < f.length; i++) {
@@ -140,6 +183,22 @@
     };
     src.connect(proc);
     proc.connect(ctx.destination);
+    stream.getAudioTracks().forEach(function (t) {
+      t.addEventListener('ended', function () { report('the microphone stopped (' + (t.label || 'no name') + ')'); });
+      t.addEventListener('mute', function () { report('the microphone went silent: the system muted it (' + (t.label || 'no name') + ')'); });
+    });
+  }
+
+  // Held for a few seconds with not one block of sound from the
+  // microphone: the page would otherwise say "talking" and send nothing.
+  function watch() {
+    var before = frames;
+    setTimeout(function () {
+      if (held && ws && frames === before) {
+        say("the microphone is sending nothing; check the system's input device");
+        report('Talk held 3 s and the microphone sent nothing (audio context ' + (ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'none') + ')');
+      }
+    }, 3000);
   }
 
   async function start(e) {
@@ -149,9 +208,11 @@
     btn.classList.add('talking');
     if (ws && ws.readyState === 1) {
       say('talking, release to stop');
+      watch();
       return;
     }
     if (!opening) await open();
+    if (ws) watch();
   }
 
   function release() {
@@ -161,6 +222,8 @@
     if (!ws) { closeAll(); say(idle); return; }
     say('listening; press to talk');
   }
+  var leaving = false;
+  window.addEventListener('beforeunload', function () { leaving = true; });
   function leave() { if (ws || opening) { closeAll(); say(idle); } }
   document.addEventListener('visibilitychange', function () { if (document.hidden) leave(); });
   window.addEventListener('pagehide', leave);

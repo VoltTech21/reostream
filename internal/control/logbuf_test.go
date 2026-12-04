@@ -109,3 +109,31 @@ func TestLogBufferSubscribeCancelDoesNotRaceASendToClosed(t *testing.T) {
 	default:
 	}
 }
+
+// A downloaded log starts with the version and each camera's model and
+// firmware as last read, and never the camera's address or password.
+func TestLogHeaderNamesCamerasWithoutSecrets(t *testing.T) {
+	path := writeTestConfig(t, "one", "two")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path})
+	cams, err := s.fleet()
+	if err != nil || len(cams) != 2 {
+		t.Fatalf("fleet %v %v", cams, err)
+	}
+	identMu.Lock()
+	identCache[cams[0].Name+"@"+cams[0].Address] = camIdent{Model: "RLC-823A", Firmware: "v3.1.0.1"}
+	identMu.Unlock()
+	t.Cleanup(func() {
+		identMu.Lock()
+		delete(identCache, cams[0].Name+"@"+cams[0].Address)
+		identMu.Unlock()
+	})
+	h := s.logHeader()
+	if !strings.HasPrefix(h, "reostream ") || !strings.Contains(h, "camera one: RLC-823A v3.1.0.1") || !strings.Contains(h, "camera two: model not read yet") {
+		t.Fatalf("header:\n%s", h)
+	}
+	for _, c := range cams {
+		if strings.Contains(h, c.Address) || (c.Password != "" && strings.Contains(h, c.Password)) {
+			t.Fatalf("header has %s's address or password:\n%s", c.Name, h)
+		}
+	}
+}

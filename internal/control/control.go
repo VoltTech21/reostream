@@ -53,7 +53,7 @@ var templateFS embed.FS
 // before this was changed: a creds.toml placed in this directory was served
 // to an unauthenticated request with every test still green.
 //
-//go:embed assets/style.css assets/dashboard.js assets/settings.js assets/snapshot.js assets/fisheye.js assets/fisheyeview.js assets/align.js assets/encoding.js assets/talk.js assets/live.js assets/rec.js assets/schedule.js assets/zone.js assets/mask.js assets/rules.js assets/sound.js assets/mpegts.js assets/mpegts.js.LICENSE.txt assets/LICENSE-mpegts.txt assets/README.md
+//go:embed assets/style.css assets/dashboard.js assets/settings.js assets/snapshot.js assets/fisheye.js assets/fisheyeview.js assets/align.js assets/encoding.js assets/talk.js assets/livestatus.js assets/live.js assets/rec.js assets/schedule.js assets/zone.js assets/mask.js assets/rules.js assets/sound.js assets/mpegts.js assets/mpegts.js.LICENSE.txt assets/LICENSE-mpegts.txt assets/README.md
 var assetFS embed.FS
 
 // assetSub drops the "assets" prefix so the URL and the file path match.
@@ -171,7 +171,9 @@ type Options struct {
 }
 
 type Server struct {
-	opts Options
+	// lights is each floodlight's state now (livelight.go).
+	lights lightBook
+	opts   Options
 
 	// relay is this server's alert relay (events.go). One per server, not
 	// per process: a relay left on by one server dialed the next one's
@@ -365,6 +367,7 @@ func templateFuncs(opts Options) template.FuncMap {
 		"paletteIndex": func() template.JS { return paletteIndex(opts.ConfigPath) },
 		"streamOf":     streamOf,
 		"version":      buildVersion,
+		"whatsNew":     func() *whatsNew { return whatsNewFor(opts.ConfigPath, buildVersion()) },
 		"contains":     strings.Contains,
 		"lower":        strings.ToLower,
 		"inc":          func(n int) int { return n + 1 },
@@ -379,6 +382,7 @@ func templateFuncs(opts Options) template.FuncMap {
 // on a template parse failure so a caller can report it cleanly, rather
 // than a process that has not opened a listener yet crashing outright.
 func New(opts Options) (*Server, error) {
+	startWhatsNew(opts.ConfigPath, buildVersion())
 	funcs := templateFuncs(opts)
 	rend, err := webui.NewRenderer(templateFS, "templates/*.html", funcs)
 	if err != nil {
@@ -505,6 +509,8 @@ var routePatterns = []string{
 	"GET /{$}",
 	"GET /wall",
 	"POST /fleet/order",
+	"POST /whatsnew/dismiss",
+	"GET /status/live",
 	"GET /logs",
 	"GET /logs/history",
 	"GET /logs/stream",
@@ -550,6 +556,7 @@ var routePatterns = []string{
 	"GET /cameras/{name}/recordings/clip",
 	"GET /cameras/{name}/recordings/saved",
 	"GET /cameras/{name}/recordings/talk",
+	"POST /cameras/{name}/recordings/talk/delete",
 	"POST /cameras/{name}/talkrecord",
 	"POST /cameras/{name}/clips",
 	"POST /cameras/{name}/raw",
@@ -561,6 +568,7 @@ var routePatterns = []string{
 	"GET /cameras/{name}/osd",
 	"GET /cameras/{name}/snapshot.jpg",
 	"POST /cameras/{name}/floodlight",
+	"GET /cameras/{name}/floodlight/now",
 	"POST /cameras/{name}/fisheye",
 	"GET /cameras/{name}/view",
 	"POST /cameras/{name}/stitch",
@@ -568,6 +576,7 @@ var routePatterns = []string{
 	"POST /cameras/{name}/siren",
 	"POST /cameras/{name}/siren/sound",
 	"GET /cameras/{name}/talk",
+	"POST /cameras/{name}/talk/report",
 	"GET /cameras/{name}/align",
 	"GET /cameras/{name}/time",
 	"POST /cameras/{name}/time",
@@ -644,6 +653,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /password", s.wrap(http.HandlerFunc(s.servePasswordPage)))
 	mux.Handle("POST /password", s.wrap(http.HandlerFunc(s.serveApplyPassword)))
 	mux.Handle("POST /logout", s.wrap(http.HandlerFunc(s.serveLogout)))
+	mux.Handle("POST /whatsnew/dismiss", s.wrap(http.HandlerFunc(s.serveWhatsNewDismiss)))
+	mux.Handle("GET /status/live", s.wrap(http.HandlerFunc(s.serveLiveStatus)))
 	mux.Handle("GET /logs", s.wrap(http.HandlerFunc(s.serveLogsPage)))
 	mux.Handle("GET /logs/history", s.wrap(http.HandlerFunc(s.serveLogHistory)))
 	mux.Handle("GET /logs/stream", s.wrap(http.HandlerFunc(s.serveLogStream)))
@@ -675,6 +686,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /cameras/{name}/recordings/clip", s.wrap(http.HandlerFunc(s.serveRecordingClip)))
 	mux.Handle("GET /cameras/{name}/recordings/saved", s.wrap(http.HandlerFunc(s.serveSavedClip)))
 	mux.Handle("GET /cameras/{name}/recordings/talk", s.wrap(http.HandlerFunc(s.serveTalkClip)))
+	mux.Handle("POST /cameras/{name}/recordings/talk/delete", s.wrap(http.HandlerFunc(s.serveTalkDelete)))
 	mux.Handle("POST /cameras/{name}/talkrecord", s.wrap(http.HandlerFunc(s.serveTalkRecord)))
 	mux.Handle("POST /cameras/{name}/clips", s.wrap(http.HandlerFunc(s.serveApplyClips)))
 	mux.Handle("POST /cameras/{name}/raw", s.wrap(http.HandlerFunc(s.serveApplyRawValue)))
@@ -695,6 +707,7 @@ func (s *Server) Handler() http.Handler {
 	// something an unauthenticated request may cause. See snapshot.go.
 	mux.Handle("GET /cameras/{name}/snapshot.jpg", s.wrap(http.HandlerFunc(s.serveSnapshot)))
 	mux.Handle("POST /cameras/{name}/floodlight", s.wrap(http.HandlerFunc(s.serveApplyFloodlight)))
+	mux.Handle("GET /cameras/{name}/floodlight/now", s.wrap(http.HandlerFunc(s.serveFloodlightNow)))
 	mux.Handle("POST /cameras/{name}/fisheye", s.wrap(http.HandlerFunc(s.serveApplyFisheye)))
 	mux.Handle("GET /cameras/{name}/view", s.wrap(http.HandlerFunc(s.serveFisheyeView)))
 	mux.Handle("POST /cameras/{name}/stitch", s.wrap(http.HandlerFunc(s.serveApplyStitch)))
@@ -702,6 +715,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /cameras/{name}/siren", s.wrap(http.HandlerFunc(s.serveApplySiren)))
 	mux.Handle("POST /cameras/{name}/siren/sound", s.wrap(http.HandlerFunc(s.serveSoundSiren)))
 	mux.Handle("GET /cameras/{name}/talk", s.wrap(http.HandlerFunc(s.serveTalk)))
+	mux.Handle("POST /cameras/{name}/talk/report", s.wrap(http.HandlerFunc(s.serveTalkReport)))
 	mux.Handle("GET /cameras/{name}/align", s.wrap(http.HandlerFunc(s.serveAlign)))
 	mux.Handle("GET /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveTime)))
 	mux.Handle("POST /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveApplyTime)))

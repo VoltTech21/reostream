@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"log"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -208,5 +209,100 @@ func TestTalkRecordingShowsOnThePages(t *testing.T) {
 		recPage{Title: "one", Cam: "one", Days: []time.Time{day}, Day: day, Clips: []recClip{clip}, Kinds: []string{"talk"}})
 	if b := w.Body.String(); !strings.Contains(b, `data-talk="one_talk_20261130160000.ts"`) {
 		t.Error("the talk clip has no data-talk")
+	}
+}
+
+// A talk recording can be deleted from the Recordings page, one or all of
+// a camera's, and nothing outside its folder (#55).
+func TestTalkRecordingsCanBeDeleted(t *testing.T) {
+	path := writeTestConfig(t, "one", "two")
+	dir := talkDir(path, "one")
+	os.MkdirAll(dir, 0o755)
+	for _, f := range []string{"one_talk_20261130163100.ts", "one_talk_20261130163200.ts", "one_talk_20261130163300.ts"} {
+		os.WriteFile(filepath.Join(dir, f), []byte("TS"), 0o644)
+	}
+	other := talkDir(path, "two")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, "two_talk_20261130163100.ts"), []byte("TS"), 0o644)
+	secret := filepath.Join(filepath.Dir(path), "secret_talk_20261130163100.ts")
+	os.WriteFile(secret, []byte("NO"), 0o644)
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+
+	del := func(cam string, form url.Values) int {
+		resp, err := ts.Client().PostForm(ts.URL+"/cameras/"+cam+"/recordings/talk/delete", form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := del("one", url.Values{"f": {"one_talk_20261130163100.ts"}}); code != 200 {
+		t.Fatalf("delete one: %d", code)
+	}
+	if n := len(talkClips(path, "one")); n != 2 {
+		t.Fatalf("%d left after deleting one, want 2", n)
+	}
+	for _, f := range []string{"../secret_talk_20261130163100.ts", "../../secret_talk_20261130163100.ts", "../two/two_talk_20261130163100.ts"} {
+		if code := del("one", url.Values{"f": {f}}); code != 404 {
+			t.Errorf("%s answered %d, want 404", f, code)
+		}
+	}
+	if code := del("one", url.Values{"all": {"1"}}); code != 200 {
+		t.Fatalf("delete all: %d", code)
+	}
+	if n := len(talkClips(path, "one")); n != 0 {
+		t.Fatalf("%d left after deleting all", n)
+	}
+	if len(talkClips(path, "two")) != 1 {
+		t.Fatal("deleting one camera's recordings touched another's")
+	}
+	if _, err := os.Stat(secret); err != nil {
+		t.Fatal("a file outside the talk folder was deleted")
+	}
+}
+
+// A problem the page's Talk button hits in the browser lands in the log
+// under the camera (#55), cut short, and a page cannot flood the log.
+func TestTalkPageReportsGoToTheLog(t *testing.T) {
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	talkReports.Lock()
+	talkReports.at = nil
+	talkReports.Unlock()
+
+	post := func(m string) int {
+		resp, err := ts.Client().PostForm(ts.URL+"/cameras/one/talk/report", url.Values{"m": {m}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := post("microphone refused: NotAllowedError"); code != 204 {
+		t.Fatalf("report answered %d", code)
+	}
+	if !strings.Contains(logged.String(), `control: one: talk: the page says "microphone refused: NotAllowedError"`) {
+		t.Fatalf("log: %s", logged.String())
+	}
+	post(strings.Repeat("x", 1000))
+	if strings.Contains(logged.String(), strings.Repeat("x", 301)) {
+		t.Fatal("a long report went into the log whole")
+	}
+	limited := false
+	for i := 0; i < 30; i++ {
+		if post("again") == 429 {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("30 reports in a row were all logged")
 	}
 }

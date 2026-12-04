@@ -3,6 +3,7 @@ package control
 import (
 	"net"
 	"net/http"
+	"strings"
 
 	"github.com/VoltTech21/reostream/internal/webui"
 )
@@ -80,6 +81,12 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request, cookieName strin
 		Path:     cookiePath(r),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		// Secure only when the browser reached the page over https,
+		// directly or through a proxy that says so: on the plain http most
+		// installs use, a Secure cookie is never stored and signing in
+		// would fail. Over https it keeps the cookie off a later http
+		// request to the same host.
+		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		// Matches webui.SessionTTL so the browser drops the cookie at the
 		// same moment the server would start rejecting it, rather than
 		// holding on to a token that is now dead weight.

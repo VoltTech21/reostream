@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -90,7 +91,37 @@ func (b *LogBuffer) Subscribe() (<-chan string, func()) {
 }
 
 func (s *Server) serveLogsPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "logs.html", struct{ Title string }{Title: "Logs"})
+	s.render(w, r, "logs.html", struct{ Title, Header string }{Title: "Logs", Header: s.logHeader()})
+}
+
+// logHeader heads a downloaded log, so a problem report carries what the
+// first replies used to ask for: the version, the system, and each
+// camera's model and firmware. Model and firmware are what reostream last
+// read, never read for this: that would wake a battery camera. No
+// addresses, users or passwords.
+func (s *Server) logHeader() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "reostream %s (%s/%s)\n", buildVersion(), runtime.GOOS, runtime.GOARCH)
+	cams, _ := s.fleet()
+	for _, c := range cams {
+		id := identCached(c)
+		model, fw := id.Model, id.Firmware
+		if model == "" {
+			model = "model not read yet"
+		}
+		fmt.Fprintf(&b, "camera %s: %s", c.Name, model)
+		if fw != "" {
+			fmt.Fprintf(&b, " %s", fw)
+		}
+		if c.Channel != 0 {
+			fmt.Fprintf(&b, ", channel %d of a recorder", c.Channel)
+		}
+		if c.Sleeps() {
+			b.WriteString(", battery")
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 func (s *Server) serveLogHistory(w http.ResponseWriter, r *http.Request) {

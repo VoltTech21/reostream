@@ -266,7 +266,7 @@ func cameraStreams(cam config.Camera) (streams []string, onDemand bool) {
 // reostream's page. The list is not refused, since a config written for
 // 0.2.8 (#38) would then stop reostream from starting.
 func warnBatteryRTSP(cam config.Camera) {
-	if !cam.Sleeps() {
+	if !cam.Sleeps() || cam.AlwaysOn {
 		return
 	}
 	for _, st := range cam.RTSP {
@@ -279,7 +279,9 @@ func warnBatteryRTSP(cam config.Camera) {
 func newEntry(cam config.Camera, st string) *entry {
 	_, onDemand := cameraStreams(cam)
 	h := hub.New(64)
-	h.SetOnDemand(onDemand)
+	// An always-on camera is awake whoever reads it, so its hubs are
+	// served like a wired camera's (#68).
+	h.SetOnDemand(onDemand && !cam.AlwaysOn)
 	return &entry{
 		privacyKick: make(chan struct{}, 1),
 		rtsp:        cam.RTSP,
@@ -391,7 +393,10 @@ func (s *Supervisor) applySinkLocked(e *entry) {
 	// recorder pulling it would hold the camera awake around the clock.
 	// Its main stream feeds the presence stream instead, which a recorder
 	// can hold open because it never reaches the camera.
-	if e.onDemand {
+	// An always-on camera is held awake anyway, so its streams feed RTSP
+	// like a wired camera's: a battery camera on a power adapter recording
+	// its main stream and detecting on its sub (#68).
+	if e.onDemand && !e.alwaysOn {
 		if s.presenceFor != nil && e.cfg.Stream == "main" {
 			// The hub goes in so the sink can read the camera's kept still
 			// without calling back into the supervisor, whose lock is
