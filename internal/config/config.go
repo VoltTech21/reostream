@@ -177,7 +177,37 @@ type Config struct {
 	Events  *EventsConfig  `toml:"events"`
 	Clock   *ClockConfig   `toml:"clock"`
 	HomeKit *HomeKitConfig `toml:"homekit"`
+	ONVIF   *ONVIFConfig   `toml:"onvif"`
 	Cameras []Camera       `toml:"camera"`
+}
+
+// ONVIFConfig serves ONVIF device, media and PTZ, so Frigate can steer the
+// PTZ cameras (docs/design/onvif-ptz.md). The section being there turns it
+// on; it is off otherwise. The login is the [rtsp] one.
+type ONVIFConfig struct {
+	// Listen is where it serves; 0.0.0.0:8563 when empty.
+	Listen string
+	// AllowNoPassword serves it with no [rtsp] login. Anyone who can reach
+	// the port can then move the cameras and change their presets.
+	AllowNoPassword bool `toml:"allow_no_password"`
+}
+
+// ONVIFOpen is ONVIF letting any request in: allow_no_password with no
+// [rtsp] login to check. With a login set, it is always checked.
+func (c *Config) ONVIFOpen() bool {
+	if c.ONVIF == nil || !c.ONVIF.AllowNoPassword {
+		return false
+	}
+	_, _, ok := c.RTSP.Credentials()
+	return !ok
+}
+
+// ListenAddr is Listen, or the default.
+func (o *ONVIFConfig) ListenAddr() string {
+	if o.Listen != "" {
+		return o.Listen
+	}
+	return "0.0.0.0:8563"
 }
 
 // HomeKitConfig puts the cameras in Apple's Home app (#32). The section
@@ -459,6 +489,12 @@ func (c *Config) Validate() error {
 		// first colon, so a colon in the username can never match.
 		if strings.Contains(r.Username, ":") {
 			return fmt.Errorf("rtsp: username cannot contain a colon")
+		}
+	}
+
+	if o := c.ONVIF; o != nil && !o.AllowNoPassword {
+		if _, _, ok := c.RTSP.Credentials(); !ok {
+			return fmt.Errorf("onvif: needs the [rtsp] username and password, which Frigate logs in with; set them, or set allow_no_password = true under [onvif]")
 		}
 	}
 

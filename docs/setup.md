@@ -353,12 +353,19 @@ camera is shown as "accepted", not "confirmed", unless it was read back. See
 
 ### What adding a camera changes on it
 
-When you add a camera by its address, reostream turns on the camera's RTSP, ONVIF and web
-page (HTTP) if they are off: a second lens (the TrackMix zoom) falls back to the camera's
-own RTSP, and some settings (auto tracking, the floodlight, auto return) only exist over
-its web API. It never turns anything off. If you would rather it left the camera alone,
-untick "Turn on RTSP, ONVIF and the web page on the camera" on the add form; you can turn
-them on later under the camera's Settings > Network.
+When you add a camera by its address, reostream turns on only what it needs itself, and
+only if it is off:
+
+- The camera's web page (HTTPS, or HTTP on a camera without HTTPS), unless one of them is
+  already on. Some settings (lights, the siren, the clock, auto tracking, auto return) only
+  exist over its web API.
+- RTSP, on a camera with a second lens (the TrackMix zoom), which falls back to the
+  camera's own RTSP for that lens.
+
+It never turns anything off, and it leaves ONVIF, RTMP and everything else as they are. If
+you would rather it left the camera alone, untick the box on the add form; a setting that
+needs the web page then says so, with a button to turn it on, and you can change any of
+them under the camera's Settings > Network services.
 
 ### Behind a reverse proxy
 
@@ -617,6 +624,61 @@ versions only; update reostream the way you installed it. To know the latest ver
 GitHub's latest release four times a day, the only call reostream makes to the internet.
 `update_check = false` under `[events]` (or unticking **Show new reostream versions in Home
 Assistant**) stops that; the entity then shows only the installed version.
+
+## Frigate PTZ and autotracking (ONVIF)
+
+reostream can answer Frigate's PTZ requests itself and pass them to the camera over the
+same connection it streams on. That covers cameras whose own ONVIF can't: battery cameras,
+which have none, cameras behind an NVR or Home Hub, and autotracking, which Reolink's own
+ONVIF doesn't support.
+
+It is off until you turn it on. Add an `[onvif]` section to the config and restart:
+
+```toml
+[rtsp]
+username = "frigate"
+password = "$RTSP_PASSWORD"
+
+[onvif]
+# listen = "0.0.0.0:8563"
+```
+
+Frigate logs in with the `[rtsp]` username and password. Without them, `[onvif]` refuses to
+start unless you set `allow_no_password = true` under it, since anyone who can reach the
+port can move the cameras and change their presets. It also needs the control page
+running. In Docker, publish the port too (`-p 8563:8563`).
+
+Then, for each PTZ camera in Frigate's config:
+
+```yaml
+cameras:
+  back_yard:
+    onvif:
+      host: 192.168.1.20   # reostream
+      port: 8563
+      user: frigate
+      password: "{FRIGATE_RTSP_PASSWORD}"
+      profile: back_yard   # the camera's name in reostream
+```
+
+`profile` is how Frigate picks the camera among reostream's PTZ cameras; it needs Frigate
+0.18 or later. Frigate 0.17 has no `profile` and always takes the first PTZ camera, so on
+0.17 this works for one PTZ camera only.
+
+The camera's PTZ tab shows this block filled in. Restart Frigate after reostream has
+first seen a camera: Frigate reads the PTZ details and presets only when it starts.
+reostream reads a wired camera's when it starts; a battery camera's only when something
+wakes it, so open its Live tab and use Show presets once. After that they are kept, and
+Frigate never wakes the camera just to list them.
+
+- **Every Reolink PTZ** gets Frigate's arrows, zoom and presets, including battery cameras
+  (each move wakes the camera) and cameras behind an NVR or Home Hub.
+- **Autotracking** works on cameras that can center on a box: the RLC-823A 16X, RLC-823S1,
+  RLC-823S1W, RLC-823S2, P840, P850 and W840, wired and added by their own address. Add
+  `autotracking` to the `onvif` block as Frigate's docs describe; `zooming: absolute` and
+  `calibrate_on_startup: true` are a good start. Other cameras show the arrows only, on
+  purpose: tracking with them would be jumpy. A TrackMix tracks by itself, which you can
+  turn on under its PTZ tab.
 
 ## Apple Home (HomeKit)
 

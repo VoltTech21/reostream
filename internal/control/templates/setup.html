@@ -44,7 +44,7 @@ reach. reostream connects and tells you what it is before anything is saved.</p>
 <label class="field"><span class="label">Password</span><input type="password" name="password"></label>
 </div>
 <input type="hidden" name="services" value="0">
-<label class="check"><input type="checkbox" name="services" value="1" checked> Turn on RTSP, ONVIF and the web page on the camera if they are off (needed for a second lens and some settings)</label>
+<label class="check"><input type="checkbox" name="services" value="1" checked> Turn on the web page (for lights, siren, clock and other settings) and, on a camera with a second lens, RTSP (for that lens), if they are off</label>
 <button type="submit" class="quiet">Look up this address</button>
 </form>
 <div id="result"></div>
@@ -243,10 +243,10 @@ function renderProbe(found) {
     return;
   }
   result.innerHTML = '';
-  if (found.services_enabled) {
+  if (found.services_on) {
     var ok = document.createElement('p');
     ok.className = 'outcome-accepted';
-    ok.textContent = 'Turned on RTSP, ONVIF and the web page on this camera, so your recorder (and any second lens) can reach it.';
+    ok.textContent = 'Turned on ' + found.services_on + ' on this camera, which reostream needs.';
     result.appendChild(ok);
   }
   if (found.note) {

@@ -72,6 +72,12 @@ func (s *Server) serveApplyNetPort(w http.ResponseWriter, r *http.Request) {
 	}
 	key := r.FormValue("service")
 	back := "/cameras/" + url.PathEscape(cam.Name) + "/settings/network"
+	// The "turn on the web page" button on another settings tab comes back
+	// to that tab. Only a bare category name, so this stays a path on this
+	// camera's own page.
+	if c := r.FormValue("back"); c != "" && isCatName(c) {
+		back = "/cameras/" + url.PathEscape(cam.Name) + "/settings/" + c
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 	defer cancel()
@@ -87,6 +93,14 @@ func (s *Server) serveApplyNetPort(w http.ResponseWriter, r *http.Request) {
 		s.setFlash(w, r, Flash{Outcome: "refused", Message: cam.Name + ": could not read the network services: " + err.Error()})
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
+	}
+	// "web" is the camera's web API, whichever way it serves it best:
+	// HTTPS where the camera lists it, else HTTP (cgi.Dial tries both).
+	if key == "web" {
+		key = "http"
+		if np.HTTPS.Port > 0 {
+			key = "https"
+		}
 	}
 	want := np
 	var svc *baichuan.PortService
@@ -138,4 +152,18 @@ func (s *Server) serveApplyNetPort(w http.ResponseWriter, r *http.Request) {
 		s.setFlash(w, r, Flash{Outcome: "confirmed", Message: fmt.Sprintf("%s: %s %s", cam.Name, label, what)})
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// isCatName reports whether c could be a settings category: lowercase
+// letters only.
+func isCatName(c string) bool {
+	if len(c) == 0 || len(c) > 20 {
+		return false
+	}
+	for _, r := range c {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return true
 }

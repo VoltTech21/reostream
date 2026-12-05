@@ -68,7 +68,9 @@ type cameraPage struct {
 	Clips clipsView
 
 	// PTZ is the Live tab's presets and the Pan, tilt, zoom settings.
-	PTZ   ptzView
+	PTZ ptzView
+	// ONVIF is the PTZ tab's Frigate block (onvifpage.go).
+	ONVIF onvifView
 	Track autoTrackView
 
 	// NetPort is the Network services section.
@@ -76,6 +78,9 @@ type cameraPage struct {
 
 	// CGIErr is a failure opening the CGI session a category reads over.
 	CGIErr string
+	// WebOff is a camera whose web page (HTTP and HTTPS) is off, which
+	// this category's settings need; the page offers to turn it on.
+	WebOff bool
 
 	// Defaults is the camera's own factory value for a field, keyed by the
 	// field's primary XPath, where the camera reported one. See defaults.go.
@@ -612,6 +617,7 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	if cat == "ptz" {
+		page.ONVIF = s.onvifViewFor(r, cam)
 		ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 		page.PTZ = s.readGuard(ctx, cam)
 		cancel()
@@ -658,6 +664,10 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 			// The speaker and siren groups above are Baichuan blocks and
 			// already drawn; a camera with no web API is not an error
 			// here.
+		} else if cgiErr != nil && cgi.Unreachable(cgiErr) && cam.UID == "" && cam.Channel == 0 {
+			// The camera's web API is off. reostream can turn it on over
+			// the media port; the page offers that rather than an error.
+			page.WebOff = true
 		} else if cgiErr != nil {
 			page.CGIErr = fmt.Sprintf("could not connect: %v", cgiErr)
 		} else {

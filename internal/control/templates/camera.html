@@ -138,6 +138,11 @@
 {{template "camsettings-open" .Head}}
 {{template "flash" .Flash}}
 {{if .CGIErr}}<p class="outcome-refused">{{.CGIErr}}</p>{{end}}
+{{if .WebOff}}<form class="web-off" method="post" action="{{base}}/cameras/{{.Camera.Name}}/netport">
+<p class="hint">These settings need the camera's web page, which is turned off on the camera.</p>
+<input type="hidden" name="service" value="web"><input type="hidden" name="value" value="1"><input type="hidden" name="back" value="{{.Cat}}">
+<button type="submit">Turn on the web page</button>
+</form>{{end}}
 
 {{range $i, $group := .Groups}}{{template "settingsgroup" dict "G" $group "P" $ "Preview" (and (eq $i 0) (or (eq $.Cat "image") (eq $.Cat "overlay")))}}{{end}}
 {{with .Zone}}{{template "zone" dict "Z" . "P" $}}{{end}}
@@ -408,7 +413,7 @@
 {{if eq .Cat "network"}}
 <section>
 <div class="sec-head"><h2>Network services</h2><span class="sec-where">on camera</span></div>
-<p class="hint">reostream only needs the media port.</p>
+<p class="hint">reostream needs the media port, and the web page (HTTP or HTTPS, either one) for some settings.</p>
 <script>
 function netConfirm(f) {
   if (f.value.value === '0') return confirm('Turn off ' + f.dataset.label + '?');
@@ -438,6 +443,24 @@ function netConfirm(f) {
 {{end}}
 
 {{if eq .Cat "ptz"}}
+<section>
+<div class="sec-head"><h2>Frigate</h2><span class="sec-where">in reostream</span></div>
+{{if .ONVIF.On}}
+<p class="hint">Frigate can steer this camera through reostream (ONVIF). Add this under the camera in Frigate's config, with your <code>[rtsp]</code> login:</p>
+<pre class="mono">onvif:
+  host: {{.ONVIF.Host}}
+  port: {{.ONVIF.Port}}
+  user: your rtsp username
+  password: your rtsp password
+  profile: {{.Camera.Name}}</pre>
+<p class="hint"><code>profile</code> needs Frigate 0.18 or later; 0.17 always takes reostream's first PTZ camera.</p>
+{{if not .ONVIF.Known}}<p class="hint">reostream hasn't read this camera's pan, tilt and presets yet. {{if .ONVIF.Sleeps}}Open its Live tab and use Show presets once (that wakes it){{else}}Open its Live tab once{{end}}, then restart Frigate.</p>
+{{else if .ONVIF.Autotrack}}<p class="hint">This camera can autotrack in Frigate as well: add <code>autotracking</code> to the <code>onvif</code> block.</p>
+{{else}}<p class="hint">Frigate gets the arrows, zoom and presets for this camera. Autotracking needs a camera that can center on a box (RLC-823A 16X, RLC-823S1 and S2, P840, P850, W840), wired and added by its own address.</p>{{end}}
+{{else}}
+<p class="hint">Frigate can steer this camera through reostream once ONVIF is on: add an <code>[onvif]</code> section to reostream's config and restart it. See "Frigate PTZ and autotracking" in the setup docs.</p>
+{{end}}
+</section>
 {{if .PTZ.BehindRecorder}}
 <section>
 <p class="hint">Auto return and calibrate are not available through a recorder: the NVR refuses them. Change them in the Reolink app, or add the camera by its own address.</p>

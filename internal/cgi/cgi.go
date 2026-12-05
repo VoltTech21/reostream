@@ -280,3 +280,13 @@ func (c *Client) Set(ctx context.Context, cmd string, param any) error {
 	var out []reply
 	return c.call(ctx, cmd, 0, param, &out)
 }
+
+// Ability reads the camera's GetAbility list for user: which features it
+// has (supportPtz3DLocation, say), as the raw JSON value.
+func (c *Client) Ability(ctx context.Context, user string) (json.RawMessage, error) {
+	var out []reply
+	if err := c.call(ctx, "GetAbility", 0, map[string]any{"User": map[string]any{"userName": user}}, &out); err != nil {
+		return nil, err
+	}
+	return out[0].Value, nil
+}

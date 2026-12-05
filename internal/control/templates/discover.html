@@ -18,7 +18,7 @@ networks to be found; if you know its address, add it by address below.</p>
 {{template "found-camera-card" .}}
 {{end}}
 <input type="hidden" name="services" value="0">
-<label class="check"><input type="checkbox" name="services" value="1" checked> Turn on RTSP, ONVIF and the web page on these cameras if they are off (needed for a second lens and some settings)</label>
+<label class="check"><input type="checkbox" name="services" value="1" checked> Turn on the web page (for lights, siren, clock and other settings) and, on a camera with a second lens, RTSP (for that lens), if they are off</label>
 <button type="submit" id="add-found-button">Add the selected cameras</button>
 </form>
 {{end}}
@@ -157,8 +157,8 @@ Enter this camera's login:</p>
 needs this camera's main stream: the camera serves its main streams to two viewers at most, and
 <code>main</code> and <code>zoom</code> are one each.</p>
 {{end}}
-{{if .Report.ServicesEnabled}}
-<p class="outcome-accepted">Turned on RTSP, ONVIF and the web page on this camera, so your recorder (and any second lens) can reach it.</p>
+{{if .Report.ServicesOn}}
+<p class="outcome-accepted">Turned on {{.Report.ServicesOn}} on this camera, which reostream needs.</p>
 {{end}}
 {{end}}
 </div>

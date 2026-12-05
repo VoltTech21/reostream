@@ -101,6 +101,15 @@ func floodlightState(mode, state int) string {
 // and is not part of the repeated read/write/read-back chain the fleet
 // timeout actually needs to bound. See cgi.Client.Get and Set, which do
 // take ctx, for the calls that chain matters for.
+// cgiDialCtx is cgiDial bounded by ctx, so a web port that drops packets
+// can't hold the caller for the client's own 20 s per scheme.
+func (s *Server) cgiDialCtx(ctx context.Context, cam Camera) (*cgi.Client, error) {
+	if s.opts.CGIDial != nil {
+		return s.opts.CGIDial(cam)
+	}
+	return cgi.DialContext(ctx, cam.Address, cam.Username, cam.Password)
+}
+
 func (s *Server) cgiDial(cam Camera) (*cgi.Client, error) {
 	if s.opts.CGIDial != nil {
 		return s.opts.CGIDial(cam)

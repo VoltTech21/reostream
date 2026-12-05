@@ -67,3 +67,33 @@ func TestRtspGroupDocDefaultsZeroPorts(t *testing.T) {
 		}
 	}
 }
+
+// NeededServices lists only what reostream uses, and only when it is off:
+// the web API when neither HTTP nor HTTPS is on (HTTPS where listed), RTSP
+// for a second lens. ONVIF and RTMP are never in it.
+func TestNeededServices(t *testing.T) {
+	on := func(port int) PortService { return PortService{Port: port, Enabled: true} }
+	off := func(port int) PortService { return PortService{Port: port} }
+	cases := []struct {
+		name   string
+		np     NetPort
+		second bool
+		want   Services
+	}{
+		{"all off, HTTPS listed", NetPort{HTTP: off(80), HTTPS: off(443), RTSP: off(554), ONVIF: off(8000)}, false, Services{HTTPS: true}},
+		{"all off, no HTTPS", NetPort{HTTP: off(80), RTSP: off(554)}, false, Services{HTTP: true}},
+		{"HTTPS on is enough", NetPort{HTTP: off(80), HTTPS: on(443)}, false, Services{}},
+		{"HTTP on is enough", NetPort{HTTP: on(80), HTTPS: off(443)}, false, Services{}},
+		{"second lens wants RTSP", NetPort{HTTPS: on(443), RTSP: off(554)}, true, Services{RTSP: true}},
+		{"second lens, RTSP on", NetPort{HTTPS: on(443), RTSP: on(554)}, true, Services{}},
+		{"one lens never gets RTSP", NetPort{HTTPS: on(443), RTSP: off(554)}, false, Services{}},
+	}
+	for _, c := range cases {
+		if got := NeededServices(c.np, c.second); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+		if got := NeededServices(c.np, c.second); got.ONVIF || got.RTMP {
+			t.Errorf("%s: asked for ONVIF or RTMP", c.name)
+		}
+	}
+}

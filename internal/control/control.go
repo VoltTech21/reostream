@@ -23,6 +23,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/VoltTech21/reostream/internal/baichuan"
@@ -171,6 +172,13 @@ type Options struct {
 }
 
 type Server struct {
+	// onvifOn is ONVIF serving (ONVIFBackend was asked for); PTZ facts are
+	// only read from the cameras then.
+	onvifOn atomic.Bool
+	// ptzFactsMem is each PTZ camera's facts for ONVIF (ptzfacts.go).
+	ptzFactsMu  sync.Mutex
+	ptzFactsMem map[string]ptzFacts
+
 	// lights is each floodlight's state now (livelight.go).
 	lights lightBook
 	opts   Options

@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/VoltTech21/reostream/internal/frames"
 	"github.com/VoltTech21/reostream/internal/homekit"
 	"github.com/VoltTech21/reostream/internal/hub"
+	"github.com/VoltTech21/reostream/internal/onvif"
 	"github.com/VoltTech21/reostream/internal/presence"
 	"github.com/VoltTech21/reostream/internal/rtsp"
 	"github.com/VoltTech21/reostream/internal/server"
@@ -139,6 +141,13 @@ func main() {
 			d.controlSrv.Shutdown(ctx)
 		}()
 	}
+	if d.onvifSrv != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
+			defer cancel()
+			d.onvifSrv.Shutdown(ctx)
+		}()
+	}
 
 	if err := runShutdown(d.cancelSup, d.runDone, d.httpSrv, runStopGrace, httpShutdownTimeout); err != nil {
 		log.Printf("reostream: http shutdown: %v", err)
@@ -155,6 +164,8 @@ type daemon struct {
 	sup        *supervisor.Supervisor
 	rtspSrv    *rtsp.Server
 	controlSrv *http.Server
+	// onvifSrv is the ONVIF listener, nil when [onvif] is off.
+	onvifSrv *http.Server
 	// controlLn is the listener controlSrv is serving on, kept so a caller
 	// can read the address actually bound. With a ":0" override that is the
 	// only way to learn the port.
@@ -431,6 +442,37 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		}()
 	}
 
+	// ONVIF (docs/design/onvif-ptz.md): Frigate steers the PTZ cameras
+	// through reostream. Opt-in with an [onvif] section; it drives the
+	// cameras through the control server, so it needs that running.
+	var onvifSrv *http.Server
+	if cfg.ONVIF != nil {
+		if ctl == nil {
+			log.Printf("reostream: onvif: not started: it needs the control page ([control] listen)")
+		} else {
+			user, pass, _ := cfg.RTSP.Credentials()
+			rtspHost := "0.0.0.0:8561"
+			if cfg.RTSP != nil && cfg.RTSP.Listen != "" {
+				rtspHost = cfg.RTSP.Listen
+			}
+			streamURL := func(camera string) string { return "rtsp://" + rtspHost + "/" + url.PathEscape(camera) }
+			o := onvif.New(ctl.ONVIFBackend(streamURL), user, pass, cfg.ONVIFOpen())
+			o.Version = control.Version()
+			ln, err := net.Listen("tcp", cfg.ONVIF.ListenAddr())
+			if err != nil {
+				cancelSup()
+				return nil, fmt.Errorf("onvif: listen on %s: %w", cfg.ONVIF.ListenAddr(), err)
+			}
+			onvifSrv = &http.Server{Handler: o.Handler(), ReadHeaderTimeout: headerTimeout}
+			go func() {
+				log.Printf("reostream: onvif listening on %s", ln.Addr())
+				if err := onvifSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+					log.Printf("reostream: onvif: %v", err)
+				}
+			}()
+		}
+	}
+
 	// HomeKit (#32): wired cameras only, since every look from the Home app
 	// would wake a battery camera. Cameras added on the page join at the
 	// next start.
@@ -512,6 +554,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 		sup:         sup,
 		rtspSrv:     rtspSrv,
 		controlSrv:  controlSrv,
+		onvifSrv:    onvifSrv,
 		controlLn:   controlLn,
 		httpSrv:     httpSrv,
 		supCtx:      supCtx,

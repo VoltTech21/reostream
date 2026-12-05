@@ -55,10 +55,10 @@ func (s *Server) serveProbe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// The add-camera form's "Turn on RTSP, ONVIF and the web page" box. A
-// tester objected to the probe changing camera settings unasked, so it can
-// be left unticked; it is ticked by default because a second lens and some
-// settings need those services. The form sends services=0 from a hidden
+// The add-camera form's "Turn on the web page ... and RTSP" box. A tester
+// objected to the probe changing camera settings unasked, so it can be left
+// unticked; it is ticked by default because reostream's settings and a
+// second lens need those services, and it turns on nothing else. The form sends services=0 from a hidden
 // field and services=1 from the box, so an unticked box is told apart from
 // a caller that never heard of it (which keeps the old behavior: on).
 type noServiceSwitchKey struct{}
@@ -130,10 +130,9 @@ type CameraReport struct {
 	Model   string
 	Streams []StreamReport
 	Err     string
-	// ServicesEnabled is set when the probe turned on RTSP (plus ONVIF and
-	// the camera's own web page) on a camera that had them off, so a
-	// recorder and a second lens can reach it without any manual step.
-	ServicesEnabled bool
+	// ServicesOn names what the probe turned on because reostream needs it
+	// (describeServices), "" when nothing was off.
+	ServicesOn string
 	// Channels is how many lenses the camera reports. More than one means a
 	// dual-lens camera (a TrackMix, say): the streams above are the first
 	// lens, and the second is the zoom stream when the camera answers for it.
@@ -437,17 +436,18 @@ func probeCamera(ctx context.Context, addr, user, pass string) CameraReport {
 		}
 	}
 
-	// Turn on the services a non-technical user would otherwise have to find
-	// in a desktop app: RTSP so a recorder can pull the camera (and the
-	// fallback for a second/zoom lens), ONVIF for PTZ, and the web page.
-	// Harmless when already on, and reported so the user knows it happened.
-	// Skipped when the add-camera form's box was unticked.
+	// Turn on what reostream itself needs and the camera has off: its web
+	// API (for the settings the media port has no message for) and, on a
+	// camera with a second lens, RTSP, that lens's fallback. Nothing else:
+	// the camera's other services are the user's. Reported so the user
+	// knows it happened; skipped when the add-camera form's box was
+	// unticked.
 	if serviceSwitchAllowed(ctx) {
 		svcCtx, svcCancel := context.WithTimeout(ctx, 3*time.Second)
-		if changed, err := conn.EnableServices(svcCtx, baichuan.UsefulServices); err != nil {
+		if on, err := conn.TurnOnNeeded(svcCtx, rep.Channels > 1 || secondLens(conn)); err != nil {
 			log.Printf("control: probe %s: enable services: %v", addr, err)
-		} else if changed {
-			rep.ServicesEnabled = true
+		} else {
+			rep.ServicesOn = describeServices(on)
 		}
 		svcCancel()
 	}
@@ -686,10 +686,10 @@ func describeDialError(err error) string {
 // probeJSON is /setup/probe's answer to the setup page: the streams that
 // can be pulled, each with one line saying what it is, or an error.
 type probeJSON struct {
-	Error           string            `json:"error,omitempty"`
-	Streams         []probeJSONStream `json:"streams"`
-	ServicesEnabled bool              `json:"services_enabled,omitempty"`
-	Note            string            `json:"note,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	Streams    []probeJSONStream `json:"streams"`
+	ServicesOn string            `json:"services_on,omitempty"`
+	Note       string            `json:"note,omitempty"`
 	// OneConnection asks the setup page to add the camera with
 	// one_connection = true.
 	OneConnection bool `json:"one_connection,omitempty"`
@@ -701,7 +701,7 @@ type probeJSONStream struct {
 }
 
 func writeProbeJSON(w http.ResponseWriter, rep CameraReport) {
-	out := probeJSON{Streams: []probeJSONStream{}, ServicesEnabled: rep.ServicesEnabled}
+	out := probeJSON{Streams: []probeJSONStream{}, ServicesOn: rep.ServicesOn}
 	if rep.OneConnection {
 		out.OneConnection = true
 		out.Note = "This camera allows one connection at a time, so only main is offered."
