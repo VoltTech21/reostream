@@ -2,6 +2,8 @@ package control
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"log"
 	"net/http/httptest"
 	"net/url"
@@ -101,6 +103,125 @@ func TestTalkingAgainInsideTheTailIsOneConversation(t *testing.T) {
 		t.Fatalf("got %d talk clips, want 1", len(clips))
 	}
 	waitForFile(t, filepath.Join(talkDir(path, "one"), clips[0].Rel), []byte("HDR|a|b|"))
+}
+
+// #55: a recording still being written (the tail runs talkTail past the
+// last word) is not listed: opened then, it played as however much had been
+// saved, then showed its full length after a refresh, and seeking back in
+// it went silent. It appears once it is finished.
+func TestATalkStillRecordingIsNotListed(t *testing.T) {
+	shortTalkTail(t)
+	sub := hub.New(64)
+	sub.SetHeader([]byte("HDR|"))
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path,
+		Hubs: server.StaticHubs(map[string]*hub.Hub{"one/sub": sub})})
+
+	rec := s.startTalkRecording(Camera{Name: "one"})
+	sub.PublishKey([]byte("a|"), true)
+	time.Sleep(talkTail / 3)
+	if rec.Over() {
+		t.Fatal("the recording ended before its tail")
+	}
+	if clips := talkClips(path, "one"); len(clips) != 0 {
+		t.Fatalf("a recording in progress is listed: %v", clips)
+	}
+	<-rec.done
+	clips := talkClips(path, "one")
+	if len(clips) != 1 {
+		t.Fatalf("got %d talk clips after it finished, want 1", len(clips))
+	}
+	waitForFile(t, filepath.Join(talkDir(path, "one"), clips[0].Rel), []byte("HDR|a|"))
+}
+
+// The camera page's indicator (talk.js) reads the recording in progress:
+// how long it has run and how long until it is saved, and its Stop saves it
+// at once instead of after the tail. The Recordings page says one is being
+// saved until it is listed.
+func TestTalkRecordingStateAndStop(t *testing.T) {
+	old := talkTail
+	talkTail = time.Minute // longer than the test: only Stop ends it
+	t.Cleanup(func() { talkTail = old })
+	sub := hub.New(64)
+	sub.SetHeader([]byte("HDR|"))
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path,
+		Hubs: server.StaticHubs(map[string]*hub.Hub{"one/sub": sub})})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	type state struct {
+		On            bool
+		Seconds, Left float64
+		Tail          float64
+	}
+	get := func() state {
+		resp, err := ts.Client().Get(ts.URL + "/cameras/one/talk/recording")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var st state
+		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if st := get(); st.On {
+		t.Fatalf("recording before any talk: %+v", st)
+	}
+
+	rec := s.startTalkRecording(Camera{Name: "one"})
+	sub.PublishKey([]byte("a|"), true)
+	rec.Heard()
+	st := get()
+	if !st.On || st.Tail != 60 || st.Left < 55 || st.Left > 60 {
+		t.Fatalf("while talking: %+v", st)
+	}
+	resp, err := ts.Client().Get(ts.URL + "/cameras/one/recordings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(page), "Talk recording since") {
+		t.Error("the Recordings page does not say a talk recording is being saved")
+	}
+
+	resp, err = ts.Client().Post(ts.URL+"/cameras/one/talk/recording/stop", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 204 {
+		t.Fatalf("stop answered %d", resp.StatusCode)
+	}
+	if !rec.Over() {
+		t.Fatal("Stop did not end the recording")
+	}
+	if st := get(); st.On {
+		t.Fatalf("still recording after Stop: %+v", st)
+	}
+	if clips := talkClips(path, "one"); len(clips) != 1 {
+		t.Fatalf("got %d talk clips after Stop, want 1", len(clips))
+	}
+}
+
+// A recording cut off by a restart is left as .part; it is listed the next
+// time Recordings is opened instead of hidden for good.
+func TestAnUnfinishedTalkRecordingIsRecovered(t *testing.T) {
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path})
+	dir := talkDir(path, "one")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "one_talk_20261130163100.ts.part"), []byte("TS"), 0o644)
+	if clips := talkClips(path, "one"); len(clips) != 0 {
+		t.Fatalf("a .part file is listed before recovery: %v", clips)
+	}
+	s.recoverTalkParts("one")
+	clips := talkClips(path, "one")
+	if len(clips) != 1 || clips[0].Rel != "one_talk_20261130163100.ts" {
+		t.Fatalf("after recovery: %v", clips)
+	}
 }
 
 // A stream that sends nothing during the conversation leaves no clip.

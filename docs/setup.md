@@ -76,6 +76,15 @@ creates. Read the comment on `KillSignal` and `TimeoutStopSec` before changing e
 the daemon is killed before it sends its stream-stop messages, the cameras refuse new
 connections for several minutes.
 
+### Test builds
+
+`ghcr.io/volttech21/reostream:edge` is the next version before it is released: fixes
+waiting for the next release, for anyone who wants one early and can report back. It is
+tested like a release, but has not been out in the wild. Use `edge` in place of `latest`
+in any of the commands above. Each test build is also tagged `edge-<commit>`, the version
+the control page and logs show, so you can stay on one. Go back to `latest` any time; the
+config is the same. The What's new note is off on test builds.
+
 ## Networking
 
 Host networking (`--network host`, or `network_mode: host` in compose) is the default in

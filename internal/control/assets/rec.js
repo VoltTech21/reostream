@@ -14,6 +14,17 @@
   var spans = document.querySelectorAll('.rec-span');
   var base = pageBase + '/cameras/' + encodeURIComponent(box.dataset.camera) + '/recordings/clip';
   var stream = 'sub', cur = -1, player = null;
+  // A clip's sound can start a moment before its first picture, so what can
+  // play starts a little after 0. Chrome skips that gap; Firefox (ESR 140)
+  // sat silent at 0:00, on first play and after dragging back to the start
+  // (#55). Only a gap at the very start is skipped, so an ordinary seek
+  // that mpegts.js is still loading is left alone.
+  function skipLeadingGap() {
+    if (!video.buffered.length) return;
+    var first = video.buffered.start(0);
+    if (video.currentTime < first && first < 2) video.currentTime = first;
+  }
+  ['canplay', 'seeking', 'waiting'].forEach(function (e) { video.addEventListener(e, skipLeadingGap); });
   // Turned like the live player (#15): every clip when the camera has a
   // rotate setting, else a clip whose picture is tall, from a camera that
   // sends its full resolution sideways. See recPage.Rotate.

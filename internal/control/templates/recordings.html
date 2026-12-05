@@ -2,6 +2,7 @@
 {{template "camhead" .Head}}
 {{if .Err}}<p class="outcome-refused">{{.Err}}</p>{{end}}
 {{if .CardSkipped}}<p class="hint">Showing clips saved here. <a href="?card=1{{if not .Day.IsZero}}&amp;day={{.Day.Format "2006-01-02"}}{{end}}">Also show clips on the camera's card</a> (wakes the camera).</p>{{end}}
+{{if not .TalkNow.IsZero}}<p class="rec-talknow"><span class="rec-dot"></span>Talk recording since <span class="mono">{{.TalkNow.Format "15:04:05"}}</span>. It shows here once it ends.</p>{{end}}
 {{if not .Days}}{{if not .Err}}<p class="hint">No recordings on the card.</p>{{end}}
 {{else}}
 <div class="rec-days" role="tablist" aria-label="Day">

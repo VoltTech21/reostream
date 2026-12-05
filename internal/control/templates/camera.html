@@ -98,7 +98,8 @@
 <button type="button" id="talk-button" class="talk-mic" data-camera="{{.Camera.Name}}" aria-label="Hold to talk">
 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
 </button>
-<div><p class="talk-title">Hold to talk</p><p class="hint" id="talk-status" aria-live="polite">Hold the button and speak.</p></div>
+<div><p class="talk-title">Hold to talk</p><p class="hint" id="talk-status" aria-live="polite">Hold the button and speak.</p>
+<p class="talk-rec" id="talk-rec" hidden><span class="rec-dot"></span><span id="talk-rec-text">Recording</span> <button type="button" class="quiet" id="talk-rec-stop">Stop</button></p></div>
 </div>
 </section>
 {{end}}

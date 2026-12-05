@@ -1,0 +1,67 @@
+# Build and publish the test image, ghcr.io/volttech21/reostream:edge.
+#
+# For people who want a fix before the next release and are happy to report
+# back: a push to the edge branch builds :edge from it, plus :edge-<commit>
+# so a tester can stay on one build. :latest and the version tags never move
+# here; they come only from a release tag (release.yml), so the quickstart
+# never hands anyone a test build.
+#
+# The image reports its version as edge-<commit>, which a log header and a
+# bug report then carry. It is not a release number, so the What's new note
+# stays off on it and comes back when the tester returns to :latest.
+name: edge
+
+on:
+  push:
+    branches: [edge]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # Must match the toolchain go.mod pins, as in release.yml.
+          go-version: "1.26.0"
+      - name: vet
+        run: go vet ./...
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l internal cmd)
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt clean:"; echo "$unformatted"; exit 1
+          fi
+      - name: test
+        run: go test ./... -race -timeout 20m
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/volttech21/reostream:edge
+            ghcr.io/volttech21/reostream:edge-${{ steps.ver.outputs.short }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=edge-${{ steps.ver.outputs.short }}

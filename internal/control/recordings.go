@@ -54,6 +54,9 @@ type recPage struct {
 	// waking it to read its card; Card asks for the card too.
 	CardSkipped bool
 	Card        bool
+	// TalkNow is when the talk recording being saved right now started:
+	// it is listed once it ends (talkrec.go).
+	TalkNow time.Time
 	// Rotate turns playback like the live player, degrees anticlockwise:
 	// the camera's rotate setting (RotateSet, every clip), or else how its
 	// main stream is turned now, for a clip whose picture is tall (rec.js).
@@ -196,7 +199,11 @@ func (s *Server) serveRecordings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	s.recoverTalkParts(cam.Name)
 	talks := talkClips(s.opts.ConfigPath, cam.Name)
+	if t := s.talkRecordingNow(cam.Name); t != nil && !t.Over() {
+		page.TalkNow = t.start
+	}
 	savedDays := map[time.Time]bool{}
 	for _, c := range saved {
 		savedDays[time.Date(c.Start.Year(), c.Start.Month(), c.Start.Day(), 0, 0, 0, 0, time.Local)] = true

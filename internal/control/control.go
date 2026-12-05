@@ -187,6 +187,10 @@ type Server struct {
 	// camera already marked.
 	noPrivacyMode sync.Map
 
+	// talkRecs is each camera's talk recording in progress (talkrec.go).
+	talkRecMu sync.Mutex
+	talkRecs  map[string]*talkRecording
+
 	// hk is the HomeKit bridge, set after New by SetHomeKit.
 	hkMu sync.Mutex
 	hk   HomeKit
@@ -577,6 +581,8 @@ var routePatterns = []string{
 	"POST /cameras/{name}/siren/sound",
 	"GET /cameras/{name}/talk",
 	"POST /cameras/{name}/talk/report",
+	"GET /cameras/{name}/talk/recording",
+	"POST /cameras/{name}/talk/recording/stop",
 	"GET /cameras/{name}/align",
 	"GET /cameras/{name}/time",
 	"POST /cameras/{name}/time",
@@ -716,6 +722,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /cameras/{name}/siren/sound", s.wrap(http.HandlerFunc(s.serveSoundSiren)))
 	mux.Handle("GET /cameras/{name}/talk", s.wrap(http.HandlerFunc(s.serveTalk)))
 	mux.Handle("POST /cameras/{name}/talk/report", s.wrap(http.HandlerFunc(s.serveTalkReport)))
+	mux.Handle("GET /cameras/{name}/talk/recording", s.wrap(http.HandlerFunc(s.serveTalkRecordingState)))
+	mux.Handle("POST /cameras/{name}/talk/recording/stop", s.wrap(http.HandlerFunc(s.serveTalkRecordingStop)))
 	mux.Handle("GET /cameras/{name}/align", s.wrap(http.HandlerFunc(s.serveAlign)))
 	mux.Handle("GET /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveTime)))
 	mux.Handle("POST /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveApplyTime)))

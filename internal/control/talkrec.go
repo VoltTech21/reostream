@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,7 +47,13 @@ var talkStamp = regexp.MustCompile(`_talk_(\d{14})\.ts$`)
 // talkRecording is one conversation's recording in progress.
 type talkRecording struct {
 	heard chan struct{}
+	stop  chan struct{}
 	done  chan struct{}
+	start time.Time
+
+	mu       sync.Mutex
+	until    time.Time // when it ends unless the talker speaks again
+	stopOnce sync.Once
 }
 
 // Heard pushes the end of the recording out to talkTail from now: the
@@ -54,10 +62,28 @@ func (t *talkRecording) Heard() {
 	if t == nil {
 		return
 	}
+	t.mu.Lock()
+	t.until = time.Now().Add(talkTail)
+	t.mu.Unlock()
 	select {
 	case t.heard <- struct{}{}:
 	default:
 	}
+}
+
+// Stop ends the recording now instead of talkTail after the last sound:
+// the page's Stop button. Sound after it starts a new recording.
+func (t *talkRecording) Stop() {
+	if t != nil {
+		t.stopOnce.Do(func() { close(t.stop) })
+	}
+}
+
+// Ends is when the recording ends if nothing more is said.
+func (t *talkRecording) Ends() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.until
 }
 
 // Over reports whether the recording has ended, so the next sound starts a
@@ -92,8 +118,13 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 		log.Printf("control: %s: could not save the talk recording: %v", cam.Name, err)
 		return nil
 	}
+	// Written as .part and renamed when it ends, so Recordings lists only
+	// finished clips: one opened while still being written played as however
+	// much was saved, showed its full length only after a refresh, and went
+	// silent when seeked back (#55).
 	path := filepath.Join(dir, cam.Name+"_talk_"+time.Now().Format("20060102150405")+".ts")
-	f, err := os.Create(path)
+	part := path + ".part"
+	f, err := os.Create(part)
 	if err != nil {
 		log.Printf("control: %s: could not save the talk recording: %v", cam.Name, err)
 		return nil
@@ -101,9 +132,24 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 	// Subscribed before the header is written, as a viewer is, so nothing
 	// published in between is missed.
 	ch, cancel := h.Subscribe()
-	t := &talkRecording{heard: make(chan struct{}, 1), done: make(chan struct{})}
+	now := time.Now()
+	t := &talkRecording{heard: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}),
+		start: now, until: now.Add(talkTail)}
+	s.talkRecMu.Lock()
+	if s.talkRecs == nil {
+		s.talkRecs = map[string]*talkRecording{}
+	}
+	s.talkRecs[cam.Name] = t
+	s.talkRecMu.Unlock()
 	go func() {
 		defer close(t.done)
+		defer func() {
+			s.talkRecMu.Lock()
+			if s.talkRecs[cam.Name] == t {
+				delete(s.talkRecs, cam.Name)
+			}
+			s.talkRecMu.Unlock()
+		}()
 		defer cancel()
 		var media int64
 		if hdr := h.Header(); hdr != nil {
@@ -120,6 +166,7 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 				continue
 			case <-tail.C:
 			case <-limit.C:
+			case <-t.stop:
 			case chunk, open := <-ch:
 				if !open {
 					break
@@ -135,14 +182,24 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 			err = cerr
 		}
 		switch {
-		case err != nil:
-			log.Printf("control: %s: the talk recording stopped: %v", cam.Name, err)
 		case media == 0:
 			// The stream sent nothing during the conversation (a battery
 			// camera asleep, a stream down): no clip is better than an
 			// empty one in the list.
-			os.Remove(path)
-		default:
+			os.Remove(part)
+			if err != nil {
+				log.Printf("control: %s: the talk recording stopped: %v", cam.Name, err)
+			}
+			return
+		case err != nil:
+			// What was saved before the failure is kept.
+			log.Printf("control: %s: the talk recording stopped: %v", cam.Name, err)
+		}
+		if rerr := os.Rename(part, path); rerr != nil {
+			log.Printf("control: %s: could not save the talk recording: %v", cam.Name, rerr)
+			return
+		}
+		if err == nil {
 			log.Printf("control: %s: saved the talk to Recordings (%s)", cam.Name, filepath.Base(path))
 		}
 	}()
@@ -256,4 +313,71 @@ func (s *Server) serveTalkClip(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "video/mp2t")
 	http.ServeFile(w, r, p)
+}
+
+// talkRecordingNow is cam's talk recording in progress, or nil.
+func (s *Server) talkRecordingNow(camera string) *talkRecording {
+	s.talkRecMu.Lock()
+	defer s.talkRecMu.Unlock()
+	return s.talkRecs[camera]
+}
+
+// serveTalkRecordingState tells the camera page whether a talk recording is
+// being saved, for its indicator by the Talk button (talk.js): how long it
+// has run and how long until it ends if nothing more is said. It answers
+// from memory.
+func (s *Server) serveTalkRecordingState(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.byName(r.PathValue("name"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	var out struct {
+		On      bool    `json:"on"`
+		Seconds float64 `json:"seconds"`
+		Left    float64 `json:"left"`
+		Tail    float64 `json:"tail"`
+	}
+	out.Tail = talkTail.Seconds()
+	if t := s.talkRecordingNow(cam.Name); t != nil && !t.Over() {
+		now := time.Now()
+		out.On, out.Seconds = true, now.Sub(t.start).Seconds()
+		if left := t.Ends().Sub(now).Seconds(); left > 0 {
+			out.Left = left
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(out)
+}
+
+// serveTalkRecordingStop ends cam's talk recording now (the indicator's
+// Stop), so it is saved without waiting out the tail.
+func (s *Server) serveTalkRecordingStop(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.byName(r.PathValue("name"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if t := s.talkRecordingNow(cam.Name); t != nil {
+		t.Stop()
+		<-t.done
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// recoverTalkParts saves a talk recording left as .part by a restart in the
+// middle of it, so it is listed instead of hidden for good. The camera's
+// recording in progress, if any, is left alone.
+func (s *Server) recoverTalkParts(camera string) {
+	if s.talkRecordingNow(camera) != nil {
+		return
+	}
+	dir := talkDir(s.opts.ConfigPath, camera)
+	parts, _ := filepath.Glob(filepath.Join(dir, "*_talk_*.ts.part"))
+	for _, p := range parts {
+		if err := os.Rename(p, strings.TrimSuffix(p, ".part")); err != nil {
+			log.Printf("control: %s: could not save an unfinished talk recording: %v", camera, err)
+		}
+	}
 }

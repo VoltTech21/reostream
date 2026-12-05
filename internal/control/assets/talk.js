@@ -232,4 +232,41 @@
   btn.addEventListener('pointerleave', release);
   btn.addEventListener('pointercancel', release);
   btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // The talk recording being saved, if any (talkrec.go): how long it has run
+  // and, once the talker stops, how long until it ends and is listed in
+  // Recordings. Stop saves it now. Asked every second while talk is open or
+  // a recording runs, else every 5 s, so one started from another page shows.
+  var recBox = document.getElementById('talk-rec');
+  if (recBox) {
+    var recText = document.getElementById('talk-rec-text'), recStop = document.getElementById('talk-rec-stop');
+    var recUrl = pageBase + '/cameras/' + encodeURIComponent(btn.dataset.camera) + '/talk/recording';
+    var recOn = false;
+    var mmss = function (s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); };
+    var recPoll = function () {
+      if (document.hidden) return Promise.resolve();
+      return fetch(recUrl, {credentials: 'same-origin', cache: 'no-store'})
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (st) {
+          if (!st) return;
+          recOn = st.on;
+          recBox.hidden = !st.on;
+          if (!st.on) return;
+          var t = 'Recording ' + mmss(st.seconds);
+          if (st.left < st.tail - 1) t += ', saved in ' + Math.ceil(st.left) + ' s';
+          recText.textContent = t;
+        })
+        .catch(function () {});
+    };
+    var recLoop = function () {
+      recPoll().then(function () { setTimeout(recLoop, (ws || recOn) ? 1000 : 5000); });
+    };
+    recLoop();
+    recStop.addEventListener('click', function () {
+      recStop.disabled = true;
+      fetch(recUrl + '/stop', {method: 'POST', credentials: 'same-origin'})
+        .catch(function () {})
+        .then(function () { recStop.disabled = false; return recPoll(); });
+    });
+  }
 })();
