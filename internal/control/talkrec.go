@@ -24,17 +24,14 @@ import (
 // does not cancel its own speaker. It is the stream exactly as a viewer of
 // /<camera>_sub.ts receives it, written to a file.
 
-// One recording is one conversation, not one press: it starts with the
-// first sound from the page's Talk button and ends talkTail after the last,
-// so the answer after each release is in it and a back-and-forth is one
-// clip (12-03; with the page now keeping its talk session open until it is
-// left, ending with the session recorded the whole visit). talkMax bounds
-// one recording, so a session left talking cannot fill the disk. Vars so a
-// test can shorten them.
-var (
-	talkTail = 30 * time.Second
-	talkMax  = 10 * time.Minute
-)
+// One recording is one talk session on the page: it starts when Talk opens
+// the session and ends with End or leaving the page, so the answer after
+// each press is in it and it is listed as soon as the session ends. An
+// earlier version ended 30 s after the last sound instead, which left a
+// clip still being written for half a minute after the talker was done
+// (#55). talkMax bounds one recording, and the session with it, so a
+// session left open cannot fill the disk. A var so a test can shorten it.
+var talkMax = 10 * time.Minute
 
 // talkDir is where camera's talk recordings are kept: beside the config,
 // in the data folder, whether or not the clip receiver is on.
@@ -44,46 +41,29 @@ func talkDir(configPath, camera string) string {
 
 var talkStamp = regexp.MustCompile(`_talk_(\d{14})\.ts$`)
 
-// talkRecording is one conversation's recording in progress.
+// talkRecording is one talk session's recording in progress.
 type talkRecording struct {
-	heard chan struct{}
 	stop  chan struct{}
 	done  chan struct{}
 	start time.Time
 
-	mu       sync.Mutex
-	until    time.Time // when it ends unless the talker speaks again
 	stopOnce sync.Once
 }
 
-// Heard pushes the end of the recording out to talkTail from now: the
-// talker is still talking. Nil-safe, and cheap enough for every block.
-func (t *talkRecording) Heard() {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	t.until = time.Now().Add(talkTail)
-	t.mu.Unlock()
-	select {
-	case t.heard <- struct{}{}:
-	default:
-	}
-}
-
-// Stop ends the recording now instead of talkTail after the last sound:
-// the page's Stop button. Sound after it starts a new recording.
+// Stop ends the recording: its session has ended. Nil-safe.
 func (t *talkRecording) Stop() {
 	if t != nil {
 		t.stopOnce.Do(func() { close(t.stop) })
 	}
 }
 
-// Ends is when the recording ends if nothing more is said.
-func (t *talkRecording) Ends() time.Time {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.until
+// Finish ends the recording and waits until it is saved and listed, so the
+// page finds it in Recordings as soon as End is pressed. Nil-safe.
+func (t *talkRecording) Finish() {
+	if t != nil {
+		t.Stop()
+		<-t.done
+	}
 }
 
 // Over reports whether the recording has ended, so the next sound starts a
@@ -133,8 +113,7 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 	// published in between is missed.
 	ch, cancel := h.Subscribe()
 	now := time.Now()
-	t := &talkRecording{heard: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}),
-		start: now, until: now.Add(talkTail)}
+	t := &talkRecording{stop: make(chan struct{}), done: make(chan struct{}), start: now}
 	s.talkRecMu.Lock()
 	if s.talkRecs == nil {
 		s.talkRecs = map[string]*talkRecording{}
@@ -157,16 +136,26 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 		}
 		limit := time.NewTimer(talkMax)
 		defer limit.Stop()
-		tail := time.NewTimer(talkTail)
-		defer tail.Stop()
 		for err == nil {
 			select {
-			case <-t.heard:
-				tail.Reset(talkTail)
-				continue
-			case <-tail.C:
 			case <-limit.C:
 			case <-t.stop:
+				// What the stream sent before End is the end of the
+				// conversation; keep it.
+				for drained := false; !drained && err == nil; {
+					select {
+					case chunk, open := <-ch:
+						if !open {
+							drained = true
+							break
+						}
+						var n int
+						n, err = f.Write(chunk)
+						media += int64(n)
+					default:
+						drained = true
+					}
+				}
 			case chunk, open := <-ch:
 				if !open {
 					break
@@ -183,7 +172,7 @@ func (s *Server) startTalkRecording(cam Camera) *talkRecording {
 		}
 		switch {
 		case media == 0:
-			// The stream sent nothing during the conversation (a battery
+			// The stream sent nothing during the session (a battery
 			// camera asleep, a stream down): no clip is better than an
 			// empty one in the list.
 			os.Remove(part)
@@ -323,9 +312,8 @@ func (s *Server) talkRecordingNow(camera string) *talkRecording {
 }
 
 // serveTalkRecordingState tells the camera page whether a talk recording is
-// being saved, for its indicator by the Talk button (talk.js): how long it
-// has run and how long until it ends if nothing more is said. It answers
-// from memory.
+// being saved, for its indicator by the Talk buttons (talk.js): how long it
+// has run. It answers from memory.
 func (s *Server) serveTalkRecordingState(w http.ResponseWriter, r *http.Request) {
 	cam, err := s.byName(r.PathValue("name"))
 	if err != nil {
@@ -335,35 +323,13 @@ func (s *Server) serveTalkRecordingState(w http.ResponseWriter, r *http.Request)
 	var out struct {
 		On      bool    `json:"on"`
 		Seconds float64 `json:"seconds"`
-		Left    float64 `json:"left"`
-		Tail    float64 `json:"tail"`
 	}
-	out.Tail = talkTail.Seconds()
 	if t := s.talkRecordingNow(cam.Name); t != nil && !t.Over() {
-		now := time.Now()
-		out.On, out.Seconds = true, now.Sub(t.start).Seconds()
-		if left := t.Ends().Sub(now).Seconds(); left > 0 {
-			out.Left = left
-		}
+		out.On, out.Seconds = true, time.Since(t.start).Seconds()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(out)
-}
-
-// serveTalkRecordingStop ends cam's talk recording now (the indicator's
-// Stop), so it is saved without waiting out the tail.
-func (s *Server) serveTalkRecordingStop(w http.ResponseWriter, r *http.Request) {
-	cam, err := s.byName(r.PathValue("name"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-	if t := s.talkRecordingNow(cam.Name); t != nil {
-		t.Stop()
-		<-t.done
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // recoverTalkParts saves a talk recording left as .part by a restart in the

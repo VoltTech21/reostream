@@ -2,10 +2,9 @@
 {{if .Err}}
 <p class="outcome-refused">{{.Err}}</p>
 {{else}}
-<p class="hint">Scanned {{.Scanned}} addresses on {{.Range}}, including battery cameras.{{if .Configured}} {{.Configured}} answered but are already added, so they were left alone.{{end}}{{if .NotReolink}} {{.NotReolink}} other {{if eq .NotReolink 1}}device has{{else}}devices have{{end}} the port open but {{if eq .NotReolink 1}}is not a Reolink{{else}}are not Reolinks{{end}}, so {{if eq .NotReolink 1}}it was{{else}}they were{{end}} left out.{{end}}</p>
+<p class="hint">Scanned {{.Scanned}} addresses on {{.Range}}, battery cameras included.{{if .Configured}} {{.Configured}} already added.{{end}}{{if .NotReolink}} {{.NotReolink}} not Reolink, skipped.{{end}}</p>
 {{if not .Found}}
-<p class="hint">Nothing else answered. A camera has to be powered on and on one of these
-networks to be found; if you know its address, add it by address below.</p>
+<p class="hint">Nothing else answered. Check the camera is on, or add it by address below.</p>
 {{else}}
 
 {{/* The found cameras, added together in one request without leaving the
@@ -152,10 +151,7 @@ Enter this camera's login:</p>
 </div>
 {{end}}
 {{if gt .Report.Channels 1}}
-<p class="hint">This is a {{.Report.Channels}}-lens camera. reostream serves the second lens too, as the
-<code>zoom</code> and <code>zoom_sub</code> streams (listed above). Untick <code>zoom</code> if another app
-needs this camera's main stream: the camera serves its main streams to two viewers at most, and
-<code>main</code> and <code>zoom</code> are one each.</p>
+<p class="hint">Second lens: <code>zoom</code> and <code>zoom_sub</code>. The camera serves two main streams at most, so untick <code>zoom</code> if another app needs <code>main</code>.</p>
 {{end}}
 {{if .Report.ServicesOn}}
 <p class="outcome-accepted">Turned on {{.Report.ServicesOn}} on this camera, which reostream needs.</p>

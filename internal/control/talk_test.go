@@ -18,7 +18,7 @@ import (
 // The talk socket has to come up through the auth wrapper, which only works
 // if nothing in that chain hides the connection hijack a WebSocket needs.
 // The camera here refuses the connection, so a reached camera dial shows as
-// the page's own "could not start talk" status.
+// the page's own "Talk failed" status.
 func TestTalkSocketReachesTheCameraBehindLogin(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	text := "[control]\nlisten = \"127.0.0.1:0\"\npassword = \"hunter2hunter2xx\"\n\n" +
@@ -49,7 +49,7 @@ func TestTalkSocketReachesTheCameraBehindLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read status: %v", err)
 	}
-	if !strings.Contains(string(msg), "could not start talk") {
+	if !strings.Contains(string(msg), "Talk failed") {
 		t.Fatalf("status %q", msg)
 	}
 

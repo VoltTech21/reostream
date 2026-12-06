@@ -181,6 +181,14 @@ docker rm -f reostream && docker volume rm reostream-data
 
 then run it again and claim with the new token.
 
+### A password from the environment
+
+When the `[control]` `password` is `$NAME`, reostream reads it from that environment
+variable. To change it, set the variable where reostream is started and restart it (for a
+container, recreate it with the new value). Or change it under Settings > Password and tick
+**Stop reading** the variable: the new password goes into `config.toml` and the variable is no
+longer read, so remove it from the deploy, where it would still look like the password.
+
 ## Config file
 
 Cameras can be added from the page or by editing `/data/config.toml`. When editing by
@@ -503,10 +511,11 @@ that copy instead of the stream's sound, silenced from where the speaker starts 
 echo has died away in the room (a few tens of milliseconds outdoors, a few hundred in an
 echoey room). The talker never hears themselves, and the person at the camera is heard
 between their sentences. A camera that sends no such copy gets the stream's sound muted
-over the echo instead. reostream's own camera page does the same: while its Talk button is
-in use, the page plays the camera's microphone with the echo cut out in place of the
-stream's sound, and keeps the camera's talk session open until the page is left, so a
-second press starts at once.
+over the echo instead. reostream's own camera page does the same. Its Talk button opens a talk
+session and shows Push to talk and End: while the session is open the page plays the
+camera's microphone with the echo cut out in place of the stream's sound, Push to talk
+sends your voice while it is held, and End, leaving the page or switching away from it
+closes the session. A session closes by itself after 10 minutes.
 
 The streams Frigate records keep both sides, as the camera's own recordings do. Frigate's
 live view gets the echo kept out only through the `_opus` line (see Sound for browsers);
@@ -519,7 +528,7 @@ pauses its stream's sound for under a second when a talk session opens and when 
 closes; the copy played during talk does not, and the Home app keeps the pauses out of a
 conversation by holding its talk session open until 20 s after the last word.
 
-Talk gain turns speech up or down before it reaches the speaker, for the page's hold to
+Talk gain turns speech up or down before it reaches the speaker, for the page's Push to
 talk and the back channel alike: -12 to +12 dB in steps of 3, set on the camera's Settings >
 Audio page or as `talk_gain_db` in its block. A limiter holds peaks at -1 dBFS whatever it
 is set to. If talk sounds distorted, turn it down: a tester found full scale overdrove an
@@ -533,10 +542,9 @@ talk_gain_db = -12
 ```
 
 Save talk to Recordings, on the same Audio page or `record_talk = true` in the block, keeps
-a copy of each conversation held from the page's Talk button. From the first press until 30
-seconds after the last word, reostream saves the camera's sub stream, picture and sound, and
-it shows in the camera's Recordings as a Talk clip. Pressing again inside those 30 seconds
-keeps the same clip going, so a back-and-forth is one clip, up to 10 minutes. The camera's own microphone hears its speaker, so
+a copy of each talk session from the page. From Talk until End, reostream saves the
+camera's sub stream, picture and sound, so a back-and-forth is one clip, up to 10 minutes,
+and it shows in the camera's Recordings as a Talk clip as soon as the session ends. The camera's own microphone hears its speaker, so
 both sides are in it (checked on two cameras with speakers; a camera that cancels its own
 speaker would keep only the far side). Recording starts at the stream's
 next keyframe, so the first second or two can be missed. Clips are kept in the data folder
@@ -787,6 +795,15 @@ password = "$BACKYARD_PW"
   camera just after it finishes recording. A camera with no card sends motion only.
 - Its streams stay on demand whatever `streams` lists. Only `always_on` (below) keeps it
   awake, and only on one with constant power.
+
+### Adding one the search does not find
+
+The setup page's battery camera search only reaches the local network. For a battery camera
+on another VLAN, use **Add a battery camera by its UID** on the setup page with its address
+and UID. The UID is on the camera's sticker and in the Reolink app under the camera's info.
+reostream logs in once to check the password, which wakes the camera for a moment, and adds
+it with no streams so it can sleep. Battery cameras need host networking, or a fixed
+`REOSTREAM_BATTERY_UDP_PORT` as described under [Mac](#mac).
 
 ### Battery cameras in Frigate
 

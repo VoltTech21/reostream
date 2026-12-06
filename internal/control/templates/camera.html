@@ -54,7 +54,7 @@
 <button type="submit" name="which" value="sub">Add zoom_sub</button>
 <button type="submit" name="which" value="both" class="quiet">Add zoom and zoom_sub</button>
 </form>
-<p class="hint">zoom_sub is small (for detection). zoom is full size and takes one of the camera's two main stream slots, so with main and zoom both pulled nothing else gets this camera's main stream.</p>
+<p class="hint"><code>zoom_sub</code> is small, for detection. <code>zoom</code> is full size; with <code>main</code> and <code>zoom</code> both pulled, nothing else gets <code>main</code>.</p>
 </section>
 {{end}}
 {{if and .Support .Support.HasPTZ}}
@@ -93,14 +93,14 @@
 </section>
 {{end}}
 {{if and .Support .Support.CanTalk}}
-<section id="talk" class="talk-card">
+<section id="talk" class="talk-card"{{if .Camera.RecordTalk}} data-record="1"{{end}}>
 <div class="talk-row">
-<button type="button" id="talk-button" class="talk-mic" data-camera="{{.Camera.Name}}" aria-label="Hold to talk">
-<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-</button>
-<div><p class="talk-title">Hold to talk</p><p class="hint" id="talk-status" aria-live="polite">Hold the button and speak.</p>
-<p class="talk-rec" id="talk-rec" hidden><span class="rec-dot"></span><span id="talk-rec-text">Recording</span> <button type="button" class="quiet" id="talk-rec-stop">Stop</button></p></div>
+<button type="button" id="talk-start" class="talk-pill"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Talk</span></button>
+<button type="button" id="talk-button" class="talk-pill talk-push" data-camera="{{.Camera.Name}}" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talk-push-label">Push to talk</span></button>
+<button type="button" id="talk-end" class="talk-end" hidden>End</button>
+<span class="talk-rec" id="talk-rec" title="Recording; saved when you press End" hidden><span class="rec-dot"></span><span id="talk-rec-text">0:00</span></span>
 </div>
+<p class="hint talk-status" id="talk-status" aria-live="polite" hidden></p>
 </section>
 {{end}}
 
@@ -348,7 +348,7 @@
 <section id="talk-gain">
 <div class="sec-head"><h2>Talk</h2><span class="sec-where">in reostream</span></div>
 <form class="setting autosave" method="post" action="{{base}}/cameras/{{.Camera.Name}}/talkgain">
-<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="talk-gain-db">Talk gain</label>{{template "info" "How much reostream turns your voice up or down before the camera's speaker, for hold to talk and a recorder's talk button. Peaks are held at -1 dBFS. Turn it down if talk sounds distorted."}}</p>
+<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="talk-gain-db">Talk gain</label>{{template "info" "Turns your voice up or down before the camera's speaker. Turn it down if talk sounds distorted."}}</p>
 <div class="control">
 <select id="talk-gain-db" name="db">
 {{$g := .Camera.TalkGainDB}}{{range .TalkGains}}<option value="{{.}}"{{if eq . $g}} selected{{end}}>{{if gt . 0}}+{{end}}{{.}} dB</option>{{end}}
@@ -356,7 +356,7 @@
 </div>
 </form>
 <form class="setting autosave" method="post" action="{{base}}/cameras/{{.Camera.Name}}/talkrecord">
-<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="talk-record">Save talk to Recordings</label>{{template "info" "While you hold to talk on this page, and for 5 seconds after, reostream saves the camera's sub stream, picture and sound, to its Recordings. It starts at the stream's next keyframe, so the first second or two can be missed. The camera's microphone hears its own speaker, so both sides are in the clip. It records a conversation, so check that's allowed where the camera is."}}</p>
+<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="talk-record">Save talk to Recordings</label>{{template "info" "Saves the camera's sub stream, picture and sound, from Talk to End. Both sides of the conversation are in it, so check that recording one is allowed there."}}</p>
 <div class="control">
 <select id="talk-record" name="on">
 <option value="0"{{if not .Camera.RecordTalk}} selected{{end}}>Off</option>
@@ -446,7 +446,7 @@ function netConfirm(f) {
 <section>
 <div class="sec-head"><h2>Frigate</h2><span class="sec-where">in reostream</span></div>
 {{if .ONVIF.On}}
-<p class="hint">Frigate can steer this camera through reostream (ONVIF). Add this under the camera in Frigate's config, with your <code>[rtsp]</code> login:</p>
+<p class="hint">To let Frigate steer it over ONVIF, add this under the camera in Frigate's config, with your <code>[rtsp]</code> login:</p>
 <pre class="mono">onvif:
   host: {{.ONVIF.Host}}
   port: {{.ONVIF.Port}}
@@ -454,16 +454,16 @@ function netConfirm(f) {
   password: your rtsp password
   profile: {{.Camera.Name}}</pre>
 <p class="hint"><code>profile</code> needs Frigate 0.18 or later; 0.17 always takes reostream's first PTZ camera.</p>
-{{if not .ONVIF.Known}}<p class="hint">reostream hasn't read this camera's pan, tilt and presets yet. {{if .ONVIF.Sleeps}}Open its Live tab and use Show presets once (that wakes it){{else}}Open its Live tab once{{end}}, then restart Frigate.</p>
+{{if not .ONVIF.Known}}<p class="hint">Its pan, tilt and presets aren't read yet. {{if .ONVIF.Sleeps}}Use Show presets on its Live tab once (that wakes it){{else}}Open its Live tab once{{end}}, then restart Frigate.</p>
 {{else if .ONVIF.Autotrack}}<p class="hint">This camera can autotrack in Frigate as well: add <code>autotracking</code> to the <code>onvif</code> block.</p>
-{{else}}<p class="hint">Frigate gets the arrows, zoom and presets for this camera. Autotracking needs a camera that can center on a box (RLC-823A 16X, RLC-823S1 and S2, P840, P850, W840), wired and added by its own address.</p>{{end}}
+{{else}}<p class="hint">Frigate gets arrows, zoom and presets. Autotracking needs a model like the RLC-823A 16X or P840, wired and added by its address.</p>{{end}}
 {{else}}
-<p class="hint">Frigate can steer this camera through reostream once ONVIF is on: add an <code>[onvif]</code> section to reostream's config and restart it. See "Frigate PTZ and autotracking" in the setup docs.</p>
+<p class="hint">To let Frigate steer it, add an <code>[onvif]</code> section to reostream's config and restart. See the setup docs.</p>
 {{end}}
 </section>
 {{if .PTZ.BehindRecorder}}
 <section>
-<p class="hint">Auto return and calibrate are not available through a recorder: the NVR refuses them. Change them in the Reolink app, or add the camera by its own address.</p>
+<p class="hint">A recorder refuses auto return and calibrate. Change them in the Reolink app, or add the camera by address.</p>
 </section>
 {{else}}
 <section>
@@ -546,7 +546,7 @@ function netConfirm(f) {
 {{if eq .Cat "clips"}}
 <section>
 <div class="sec-head"><h2>Auto-save motion clips</h2></div>
-<p class="hint">On: every motion clip this camera records is saved to reostream by itself, through the camera's own FTP upload (reostream sets it all up). Off: clips stay on the camera's card.</p>
+<p class="hint">On: the camera uploads each motion clip to reostream over FTP, set up for you. Off: clips stay on its card.</p>
 {{with .Clips}}
 <div class="setting"><p>Status</p><div class="control">{{if and $.Clips.Uploading $.Clips.PointedAt}}<span class="statebadge state-streaming"><span class="dot" style="background:currentColor"></span>on</span>{{else if $.Clips.Uploading}}<span class="statebadge state-novideo"><span class="dot" style="background:currentColor"></span>uploading somewhere else</span>{{else}}<span class="statebadge state-idle"><span class="dot" style="background:currentColor"></span>off</span>{{end}}</div></div>
 <div class="setting"><p>Saved here</p><div class="control"><span class="mono">{{.Count}} clip{{if ne .Count 1}}s{{end}}{{if not .Last.IsZero}} &middot; last {{.Last.Format "Jan 2 15:04"}}{{end}}</span></div></div>
@@ -713,7 +713,7 @@ function netConfirm(f) {
 {{if and (eq $group.Title "Lights") $.HasFloodlight}}
 {{if $.FloodlightErr}}<p class="outcome-refused">{{$.FloodlightErr}}</p>{{end}}
 <div class="setting">
-{{if $.FloodlightBC}}<p><span class="tier tier-{{$group.Tier}}" title="{{$group.TierLabel}}"></span>Floodlight now{{template "info" "This camera has no web API, so the light is switched over its media port: on or off now. What it does by itself is set below."}}</p>
+{{if $.FloodlightBC}}<p><span class="tier tier-{{$group.Tier}}" title="{{$group.TierLabel}}"></span>Floodlight now{{template "info" "Turns the light on or off now. What it does by itself is set below."}}</p>
 {{if $.FloodlightMode}}<p class="hint">By itself: {{$.FloodlightMode}}.</p>{{end}}
 {{else}}<p><span class="tier tier-{{$group.Tier}}" title="{{$group.TierLabel}}"></span>Floodlight{{template "info" "Motion: on when something moves. Schedule: on at the hours set in the Reolink app."}}</p>{{end}}
 <form class="control autosave" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/floodlight" onsubmit="return confirm('{{$.FloodlightConfirm}}')">
@@ -779,7 +779,7 @@ window.addEventListener("load", function () {
      AI type at once, as the Reolink app does. */}}
 <section class="zone">
 <div class="sec-head"><h2>Detection zone</h2><span class="sec-where">on camera</span></div>
-<p class="hint">Paint out the places to ignore, like a road or a tree that moves in the wind.{{if $z.HasAI}} Applies to motion, people, vehicles and animals.{{end}}</p>
+<p class="hint">Paint out places to ignore, like a road or a swaying tree.{{if $z.HasAI}} Applies to motion, people, vehicles and animals.{{end}}</p>
 <form class="control" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/zone" data-keep>
 <input type="hidden" name="return" value="/cameras/{{$.Camera.Name}}/settings/{{$.Cat}}">
 <input type="hidden" name="mask" value="{{$z.Mask}}">
@@ -805,7 +805,7 @@ window.addEventListener("load", function () {
      the picture to add one; tap one to select it, then Remove. */}}
 <section class="mask">
 <div class="sec-head"><h2>Privacy mask</h2><span class="sec-where">on camera</span></div>
-<p class="hint">Black out up to {{$m.Max}} areas, like a neighbor's window. They are blacked out in every stream and recording, including Frigate's.</p>
+<p class="hint">Black out up to {{$m.Max}} areas, like a neighbor's window, in every stream and recording, Frigate's too.</p>
 <form class="control" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/mask">
 <input type="hidden" name="return" value="/cameras/{{$.Camera.Name}}/settings/{{$.Cat}}">
 <input type="hidden" name="rects" value="{{$m.Rects}}">
@@ -880,7 +880,7 @@ window.addEventListener("load", function () {
 {{define "sound"}}
 <section class="sound" data-camera="{{.Camera.Name}}">
 <div class="sec-head"><h2>Custom siren sound</h2><span class="sec-where">on camera</span></div>
-<p class="hint">Any audio file, up to 5 seconds (longer files are cut). It plays from the camera's speaker as the siren, and as the sound test.</p>
+<p class="hint">Any audio file up to 5 seconds (longer is cut). Plays from the camera's speaker as the siren and the sound test.</p>
 <div class="zone-actions">
 <input type="file" class="sound-file" accept="audio/*" aria-label="Sound file">
 <button type="button" class="sound-upload" disabled>Upload</button>
@@ -894,7 +894,7 @@ window.addEventListener("load", function () {
 {{$t := .T}}{{$ := .P}}
 <section>
 <div class="sec-head"><h2>Tracking range</h2><span class="sec-where">on camera</span></div>
-<p class="hint">How far left and right auto tracking may turn. Turn the camera to an end with the arrows above, then set that end.{{if $t.HavePan}} It points at pan position {{$t.Pan}} now.{{end}}</p>
+<p class="hint">How far auto tracking may turn. Turn the camera to an end with the arrows, then set that end.{{if $t.HavePan}} Pan now: {{$t.Pan}}.{{end}}</p>
 <div class="setting"><p>Left limit</p><p class="exact">{{$t.Label $t.Left}}</p></div>
 <div class="setting"><p>Right limit</p><p class="exact">{{$t.Label $t.Right}}</p></div>
 <div class="zone-actions">
@@ -908,7 +908,7 @@ window.addEventListener("load", function () {
 {{$v := .V}}{{$ := .P}}
 <section>
 <div class="sec-head"><h2>Privacy mode</h2><span class="sec-where">on camera</span></div>
-<p class="hint">Turns the camera's video, sound and controls off until you turn it back on. reostream checks every 15 seconds and picks the stream back up when it ends; set hold_picture on the camera to keep showing the last picture meanwhile.</p>
+<p class="hint">Turns video, sound and controls off until you turn it back on. <code>hold_picture = true</code> keeps the last picture up.</p>
 <div class="setting">
 <p><span class="tier tier-interruption" title="Stops the stream"></span>Privacy mode</p>
 <form class="control autosave" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/privacymode" onsubmit="return confirm('{{if $v.On}}Turn privacy mode off and resume the camera?{{else}}Turn privacy mode on? The camera stops recording and streaming until you turn it off.{{end}}')">

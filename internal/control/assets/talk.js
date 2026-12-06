@@ -1,6 +1,8 @@
-// Hold-to-talk on the camera page: the microphone goes to the camera's
-// speaker over a WebSocket as 16 bit PCM while the button is held, and the
-// camera's own sound, echo removed, comes back over it while it is open.
+// Talk on the camera page. Talk opens a session: the camera's own sound,
+// echo removed, comes back over a WebSocket, and the microphone goes to the
+// camera's speaker as 16 bit PCM while Push to talk is held. End, or leaving
+// the page, closes it. Starting and ending it are deliberate so a talk
+// recording (talkrec.go) is exactly one session, saved when it ends.
 (function () {
   // The prefix the page is served under: "" at the root, or a proxy's or
   // Home Assistant ingress's path. layout.html puts it in a meta tag.
@@ -8,8 +10,30 @@
   var btn = document.getElementById('talk-button');
   if (!btn) return;
   var status = document.getElementById('talk-status');
-  var idle = 'Hold the button and speak.';
-  function say(t) { status.textContent = t; }
+  var startBtn = document.getElementById('talk-start');
+  var endBtn = document.getElementById('talk-end');
+  var label = document.getElementById('talk-push-label');
+  var idle = '', ready = '';
+  // The card shows Talk alone until a session is open, then Push to talk
+  // and End.
+  // With Save talk on, the timer's place is kept from the start of the
+  // session, so Push to talk does not shrink when the first reading comes.
+  var records = btn.closest('.talk-card').dataset.record === '1';
+  var recKick = function () {};
+  function showSession(on) {
+    startBtn.hidden = on;
+    btn.hidden = !on;
+    endBtn.hidden = !on;
+    var box = document.getElementById('talk-rec');
+    if (box && records) {
+      box.hidden = !on;
+      if (on) document.getElementById('talk-rec-text').textContent = '0:00';
+    }
+    if (on) recKick();
+    startBtn.disabled = false;
+  }
+  // The card is its buttons; a line under them only says what went wrong.
+  function say(t) { status.textContent = t; status.hidden = !t; }
   // What went wrong here also goes to reostream's log, under the camera,
   // so a problem report needs the log and not the browser's console (#55).
   function report(msg) {
@@ -20,22 +44,21 @@
   }
 
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    btn.disabled = true;
-    say('This browser only allows the microphone on https or localhost. ' +
-        'Open the page through an SSH tunnel (http://localhost:8562), or in Chrome add this ' +
-        'address under chrome://flags/#unsafely-treat-insecure-origin-as-secure.');
+    startBtn.disabled = true;
+    say('The mic needs https or localhost: open http://localhost:8562 over an SSH tunnel, ' +
+        'or allow this address at chrome://flags/#unsafely-treat-insecure-origin-as-secure.');
     return;
   }
 
   var ws = null, ctx = null, src = null, proc = null, stream = null, held = false;
-  var opening = false, playAt = 0, frames = 0;
+  var opening = false, playAt = 0, frames = 0, ended = '';
 
-  // The session stays open after the button is let go, until the page is
-  // left or hidden, so pressing again is instant: a new one costs a login
-  // to the camera, and the camera pauses its own sound each time one opens
-  // and closes. It closes when the page is hidden because a camera takes
-  // one talk session at a time, and a tab left open would otherwise keep
-  // Frigate and the Home app from talking through it.
+  // The session stays open between presses, so pressing again is instant:
+  // a new one costs a login to the camera, and the camera pauses its own
+  // sound each time one opens and closes. It also closes when the page is
+  // hidden, because a camera takes one talk session at a time, and a tab
+  // left open would otherwise keep Frigate and the Home app from talking
+  // through it.
 
   // While the session is open, the page's players are muted: their sound
   // is the camera's stream, which carries the talker's voice back from the
@@ -79,17 +102,21 @@
     opening = false;
     held = false;
     btn.classList.remove('talking');
+    label.textContent = 'Push to talk';
     if (proc) { proc.disconnect(); proc = null; }
     if (src) { src.disconnect(); src = null; }
     if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
     if (ws) { var w = ws; ws = null; w.close(); }
     if (ctx) { ctx.close(); ctx = null; }
     unmuteLive();
+    showSession(false);
   }
 
   async function open() {
     opening = true;
-    say('connecting...');
+    ended = '';
+    startBtn.disabled = true;
+    say('Connecting');
     try {
       // A browser can sit on the request forever when the system's
       // microphone is in a bad state; give up and say so rather than
@@ -103,15 +130,14 @@
     } catch (err) {
       opening = false;
       closeAll();
-      say('microphone refused: ' + err.message);
+      say('Mic refused: ' + err.message);
       report('microphone refused: ' + err.message);
       return;
     }
-    if (!held) {
-      // Let go while the browser was still asking for the microphone.
-      opening = false;
+    if (!opening) {
+      // Ended, or the page hidden, while the browser was still asking for
+      // the microphone.
       closeAll();
-      say(idle);
       return;
     }
     // 16 kHz is what the camera takes, so the browser resamples the
@@ -133,7 +159,7 @@
         src = ctx.createMediaStreamSource(stream);
       } catch (err2) {
         closeAll();
-        say('microphone could not be used: ' + err2.message);
+        say('Mic not usable: ' + err2.message);
         report('microphone could not be used: ' + err2.message);
         return;
       }
@@ -152,7 +178,17 @@
     };
     ws.onmessage = function (m) {
       if (typeof m.data === 'string') {
-        if (held || m.data.indexOf('talking') !== 0) say(m.data);
+        if (m.data === 'connected') {
+          showSession(true);
+          say(ready);
+        } else if (m.data.indexOf('ended: ') === 0) {
+          ended = m.data.slice(7);
+        } else {
+          // Before the session is up this is why it could not start, which
+          // stays on the card once the connection closes.
+          if (btn.hidden) ended = m.data;
+          say(m.data);
+        }
       } else {
         play(m.data);
       }
@@ -160,7 +196,8 @@
     ws.onclose = function () {
       if (!ws) return;
       closeAll();
-      say('the camera connection closed');
+      if (ended) { say(ended); return; }
+      say('Talk disconnected');
       // Firefox closes the socket as the page is being left, before
       // pagehide runs; that is not a problem worth logging.
       if (!leaving) report('the talk connection closed while the page was open');
@@ -169,7 +206,7 @@
 
     proc = ctx.createScriptProcessor(1024, 1, 1);
     proc.onaudioprocess = function (ev) {
-      // Only while the button is held: between presses the session stays
+      // Only while Push to talk is held: between presses the session stays
       // open, but nothing is said.
       if (!held || !ws || ws.readyState !== 1) return;
       frames++;
@@ -195,33 +232,34 @@
     var before = frames;
     setTimeout(function () {
       if (held && ws && frames === before) {
-        say("the microphone is sending nothing; check the system's input device");
+        say('No sound from the mic. Check the input device.');
         report('Talk held 3 s and the microphone sent nothing (audio context ' + (ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'none') + ')');
       }
     }, 3000);
   }
 
-  async function start(e) {
+  function start(e) {
     e.preventDefault();
-    if (held) return;
+    if (held || !ws || ws.readyState !== 1) return;
     held = true;
     btn.classList.add('talking');
-    if (ws && ws.readyState === 1) {
-      say('talking, release to stop');
-      watch();
-      return;
-    }
-    if (!opening) await open();
-    if (ws) watch();
+    label.textContent = 'Talking';
+    watch();
   }
 
   function release() {
     if (!held) return;
     held = false;
     btn.classList.remove('talking');
-    if (!ws) { closeAll(); say(idle); return; }
-    say('listening; press to talk');
+    label.textContent = 'Push to talk';
   }
+
+  startBtn.addEventListener('click', function () {
+    if (!ws && !opening) open();
+  });
+  endBtn.addEventListener('click', function () {
+    if (ws || opening) { closeAll(); say(idle); }
+  });
   var leaving = false;
   window.addEventListener('beforeunload', function () { leaving = true; });
   function leave() { if (ws || opening) { closeAll(); say(idle); } }
@@ -233,13 +271,13 @@
   btn.addEventListener('pointercancel', release);
   btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
-  // The talk recording being saved, if any (talkrec.go): how long it has run
-  // and, once the talker stops, how long until it ends and is listed in
-  // Recordings. Stop saves it now. Asked every second while talk is open or
-  // a recording runs, else every 5 s, so one started from another page shows.
+  // The talk recording being saved, if any (talkrec.go): how long it has
+  // run. It is saved and listed in Recordings when the session ends. Asked
+  // every second while talk is open or a recording runs, else every 5 s, so
+  // one started from another page shows.
   var recBox = document.getElementById('talk-rec');
   if (recBox) {
-    var recText = document.getElementById('talk-rec-text'), recStop = document.getElementById('talk-rec-stop');
+    var recText = document.getElementById('talk-rec-text');
     var recUrl = pageBase + '/cameras/' + encodeURIComponent(btn.dataset.camera) + '/talk/recording';
     var recOn = false;
     var mmss = function (s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); };
@@ -250,23 +288,23 @@
         .then(function (st) {
           if (!st) return;
           recOn = st.on;
-          recBox.hidden = !st.on;
+          recBox.hidden = !st.on && !(ws && records);
           if (!st.on) return;
-          var t = 'Recording ' + mmss(st.seconds);
-          if (st.left < st.tail - 1) t += ', saved in ' + Math.ceil(st.left) + ' s';
-          recText.textContent = t;
+          recText.textContent = mmss(st.seconds);
         })
         .catch(function () {});
     };
+    var recTimer = null;
     var recLoop = function () {
-      recPoll().then(function () { setTimeout(recLoop, (ws || recOn) ? 1000 : 5000); });
+      clearTimeout(recTimer);
+      recPoll().then(function () {
+        clearTimeout(recTimer);
+        recTimer = setTimeout(recLoop, (ws || recOn) ? 1000 : 5000);
+      });
     };
     recLoop();
-    recStop.addEventListener('click', function () {
-      recStop.disabled = true;
-      fetch(recUrl + '/stop', {method: 'POST', credentials: 'same-origin'})
-        .catch(function () {})
-        .then(function () { recStop.disabled = false; return recPoll(); });
-    });
+    // The session just opened: read it now and every second from here,
+    // rather than at the end of a 5 s wait.
+    recKick = recLoop;
   }
 })();

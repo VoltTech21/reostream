@@ -55,7 +55,7 @@
 {{end}}
 
 <form class="setting" method="post" action="{{base}}/cameras/{{.Camera.Name}}/time/daily" data-nav>
-<p><span class="tier tier-instant"></span>Daily sync{{template "info" "Every wired camera's clock is set from reostream's once a day at this time. Battery cameras are left out so they are not woken each day. Leave empty for off."}}</p>
+<p><span class="tier tier-instant"></span>Daily sync{{template "info" "Sets every wired camera's clock once a day at this time; battery cameras are skipped. Empty is off."}}</p>
 <div class="control">
 <input type="time" name="daily_sync" value="{{.DailySync}}" style="width:8rem">
 <button type="submit" class="quiet">Save</button>

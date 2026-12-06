@@ -3,12 +3,12 @@
 {{template "flash" .Flash}}
 <section>
 <div class="sec-head"><h2>Apple Home</h2></div>
-<p class="hint">Puts the cameras in Apple's Home app as one bridge: live video and sound, talk, its still, and a motion sensor fed by the camera's own alerts. Battery cameras are left out, so viewing never wakes them.</p>
+<p class="hint">Puts the cameras in the Home app as one bridge: video, sound, talk and motion. Battery cameras are left out.</p>
 <form method="post" action="{{base}}/settings/homekit">
 <label class="every"><input type="checkbox" name="on" value="1"{{if .Config}} checked{{end}}> Show the cameras in the Home app</label>
 <div class="events-row">
 <label class="field"><span class="label">Bridge name</span><input type="text" name="name" value="{{.Name}}" placeholder="reostream"></label>
-<label class="field"><span class="label">Port{{template "info" "The HomeKit server's TCP port. Phones find it over mDNS, so reostream has to be on the same network as them, with host networking in Docker."}}</span><input type="text" name="port" value="{{if .Port}}{{.Port}}{{end}}" placeholder="{{.Default}}" inputmode="numeric"></label>
+<label class="field"><span class="label">Port{{template "info" "TCP port. Phones find the bridge over mDNS, so use host networking on the same network."}}</span><input type="text" name="port" value="{{if .Port}}{{.Port}}{{end}}" placeholder="{{.Default}}" inputmode="numeric"></label>
 </div>
 <div class="buttonrow"><button type="submit">Save</button></div>
 </form>
@@ -16,7 +16,7 @@
 {{if .Cameras}}
 <section>
 <div class="sec-head"><h2>Live view</h2></div>
-<p class="hint">Each camera's live view in the Home app uses its sub stream, which suits a phone screen and stays smooth when you watch from away through a home hub. Tick a camera to send its main stream instead: sharper, at several times the bitrate. HomeKit plays only H.264, so a camera whose main stream is H.265 keeps using its sub stream.</p>
+<p class="hint">Tick a camera to send its main stream instead of its sub: sharper, but heavier. An H.265 main keeps the sub.</p>
 <form method="post" action="{{base}}/settings/homekit/cameras">
 {{range .Cameras}}{{if and .HasMain .HasSub}}<input type="hidden" name="cam" value="{{.Name}}">{{end}}
 <label class="every"><input type="checkbox" name="main" value="{{.Name}}"{{if .Main}} checked{{end}}{{if not (and .HasMain .HasSub)}} disabled{{end}}> {{.Name}}: main stream{{if not .HasMain}} <span class="hint">(no main stream set up)</span>{{else if not .HasSub}} <span class="hint">(main is its only stream)</span>{{end}}</label>
@@ -49,7 +49,7 @@
 </section>
 <section>
 <div class="sec-head"><h2>Reset pairing</h2></div>
-<p class="hint">Forgets the Home app and gives the bridge a new identity, for a home that was deleted or a bridge that will not respond after the Home app lost it. The code stays the same. Afterwards remove the old bridge from the Home app and add it again; rooms and names are set up again there.</p>
+<p class="hint">For a bridge that won't respond. Then remove it from the Home app and add it again with the same code.</p>
 <form method="post" action="{{base}}/settings/homekit/reset">
 <label class="every"><input type="checkbox" name="sure" value="1" required> Forget every paired Home app</label>
 <div class="buttonrow"><button type="submit" class="danger-btn">Reset pairing</button></div>

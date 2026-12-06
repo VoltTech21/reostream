@@ -25,17 +25,13 @@ password only for the cameras that ask for one.</p>
 <input name="range" value="{{.Prefill}}" placeholder="192.168.1.0/24" required></label>
 <button type="submit" class="quiet">Search</button>
 </div>
-<p class="hint">A range no larger than a /24 (254 addresses) &mdash; that is one ordinary
-home or office network, and almost always holds every camera. The quickest way to name one
-is to paste a camera's address: <code>192.0.2.11</code> searches <code>192.0.2.0/24</code>.
-Whatever you search is remembered in this browser and scanned automatically next time.</p>
+<p class="hint">Up to a /24. Paste a camera's address to search its network: <code>192.0.2.11</code> searches <code>192.0.2.0/24</code>.</p>
 </form>
 </details>
 
 <details class="card">
 <summary>Add a camera by its address</summary>
-<p class="hint">For a camera on a username other than <code>admin</code>, or one the scan cannot
-reach. reostream connects and tells you what it is before anything is saved.</p>
+<p class="hint">For a username other than <code>admin</code>, or a camera the scan can't reach. Nothing is saved until you press Add.</p>
 <form id="probe-form">
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
 <label class="field"><span class="label">Address</span><input name="address" placeholder="192.168.1.50" required></label>
@@ -61,10 +57,7 @@ reach. reostream connects and tells you what it is before anything is saved.</p>
 
 <details class="card" id="battery-add">
 <summary>Add a battery camera by its UID</summary>
-<p class="hint">For a battery camera (Argus and similar) on a network the scan does not reach,
-such as another VLAN. reostream needs host networking for battery cameras either way. It keeps its ports closed and answers by its UID, which is on its sticker
-and in the Reolink app under the camera's info. reostream logs in once to check the password,
-which wakes it for a moment, and adds it with no streams so it can sleep.</p>
+<p class="hint">For a battery camera the scan can't reach, such as on another VLAN. The UID is on its sticker. <a href="https://github.com/VoltTech21/reostream/blob/main/docs/setup.md#adding-one-the-search-does-not-find" target="_blank" rel="noopener noreferrer">See the docs</a>.</p>
 <form id="battery-form">
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
 <label class="field"><span class="label">Address</span><input name="address" placeholder="192.168.1.60" required></label>
@@ -100,9 +93,7 @@ function autoRanges() {
 
 async function scan(ranges) {
   if (!ranges.length) {
-    discoverResult.innerHTML = '<p class="hint">reostream does not know which network your ' +
-      'cameras are on yet. Add one by its address below, and the next visit will scan its ' +
-      'network automatically.</p>';
+    discoverResult.innerHTML = '<p class="hint">No network to scan yet. Add a camera by its address below.</p>';
     return;
   }
   var body = new URLSearchParams();

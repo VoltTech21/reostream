@@ -48,14 +48,14 @@
 </div>
 </form>
 {{else}}
-<p class="hint">This document did not come back as a usable 200 on this probe, so there is nothing to edit: reostream will not offer an editor for a document it did not itself read.</p>
+<p class="hint">No usable 200 for this document on this probe, so there is nothing to edit.</p>
 {{end}}
 </details>
 {{end}}
 
 <details class="card">
 <summary class="hint">every readable block, as the camera answered</summary>
-<p class="hint">A message this model does not implement answers 405 rather than dropping the connection, which is what makes asking for every known message safe.</p>
+<p class="hint">A message this model doesn't implement answers 405, so asking for every known message is safe.</p>
 {{range .Blocks}}
 <h3>{{.Name}} <code>({{.ID}})</code></h3>
 {{if .HungUp}}

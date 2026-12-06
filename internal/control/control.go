@@ -590,7 +590,6 @@ var routePatterns = []string{
 	"GET /cameras/{name}/talk",
 	"POST /cameras/{name}/talk/report",
 	"GET /cameras/{name}/talk/recording",
-	"POST /cameras/{name}/talk/recording/stop",
 	"GET /cameras/{name}/align",
 	"GET /cameras/{name}/time",
 	"POST /cameras/{name}/time",
@@ -731,7 +730,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /cameras/{name}/talk", s.wrap(http.HandlerFunc(s.serveTalk)))
 	mux.Handle("POST /cameras/{name}/talk/report", s.wrap(http.HandlerFunc(s.serveTalkReport)))
 	mux.Handle("GET /cameras/{name}/talk/recording", s.wrap(http.HandlerFunc(s.serveTalkRecordingState)))
-	mux.Handle("POST /cameras/{name}/talk/recording/stop", s.wrap(http.HandlerFunc(s.serveTalkRecordingStop)))
 	mux.Handle("GET /cameras/{name}/align", s.wrap(http.HandlerFunc(s.serveAlign)))
 	mux.Handle("GET /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveTime)))
 	mux.Handle("POST /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveApplyTime)))

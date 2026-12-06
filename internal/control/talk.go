@@ -24,15 +24,15 @@ import (
 // may reach this page only as X-Forwarded-Host.
 var talkUpgrader = websocket.Upgrader{ReadBufferSize: 8192, CheckOrigin: originMatches}
 
-// serveTalk is the camera page's hold-to-talk button. The browser sends 16
-// bit mono PCM at ?rate= over a WebSocket while the button is held, and it
-// goes to the camera's speaker through internal/talk, the same path the
+// serveTalk is the camera page's talk session. The page opens the WebSocket
+// with Talk and closes it with End or by being left; in between, the
+// browser sends 16 bit mono PCM at ?rate= while Push to talk is held, and
+// it goes to the camera's speaker through internal/talk, the same path the
 // RTSP back channel uses. Text messages back are status for the page.
 //
-// The page keeps the WebSocket, and so the camera's talk session, open for
-// a while after the button is let go, so pressing again is instant: a new
-// session costs a login and the camera's own pause of its sound at each
-// open and close. While it is open, binary messages back are the camera's
+// The session stays open between presses, so pressing again is instant: a
+// new session costs a login and the camera's own pause of its sound at
+// each open and close. While it is open, binary messages back are the camera's
 // microphone from its talk return, the talker's echo already silenced
 // (talk.LiveReturn), 16 bit mono at 16 kHz, which the page plays in place
 // of its players' sound: the visitor is heard while talking, the talker is
@@ -78,7 +78,7 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		log.Printf("control: %s: talk from the page could not start: %v", cam.Name, err)
-		say("could not start talk: " + err.Error())
+		say("Talk failed: " + err.Error())
 		return
 	}
 	started := time.Now()
@@ -100,7 +100,22 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 	// Live players elsewhere (a Home app watching the camera) play silence
 	// while this is open; see talk.Listen.
 	sess.Share(cam.Name)
-	say("talking, release to stop")
+	say("connected")
+
+	// Saved to Recordings, when the camera's Save talk is on, for exactly
+	// as long as the session (talkrec.go): only once the camera has taken
+	// it, so a refused talk saves nothing. Finished before this returns, so
+	// the clip is listed by the time the page has closed the session.
+	if cam.RecordTalk {
+		defer s.startTalkRecording(cam).Finish()
+	}
+	// A session left open ends at talkMax, as its recording does.
+	limit := time.AfterFunc(talkMax, func() {
+		log.Printf("control: %s: talk from the page ended at the %s limit", cam.Name, talkMax)
+		say(fmt.Sprintf("ended: Ended at the %d minute limit", int(talkMax.Minutes())))
+		ws.Close()
+	})
+	defer limit.Stop()
 
 	done := make(chan struct{})
 	defer close(done)
@@ -130,11 +145,6 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// The page sends sound only while Talk is held, so sound is what starts
-	// and extends a recording (talkrec.go): only once the camera has taken
-	// the session, so a refused talk saves nothing.
-	var rec *talkRecording
-	tried := false
 	notes := 0
 	for {
 		mt, data, err := ws.ReadMessage()
@@ -166,14 +176,8 @@ func (s *Server) serveTalk(w http.ResponseWriter, r *http.Request) {
 		samples += int64(len(pcm))
 		if err := sess.Write(rate, pcm); err != nil {
 			log.Printf("control: %s: talk from the page stopped: %v", cam.Name, err)
-			say("talk stopped: " + err.Error())
+			say("Talk stopped: " + err.Error())
 			return
-		}
-		if cam.RecordTalk {
-			if !tried || rec.Over() {
-				rec, tried = s.startTalkRecording(cam), true
-			}
-			rec.Heard()
 		}
 	}
 }
