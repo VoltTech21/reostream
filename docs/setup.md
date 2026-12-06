@@ -273,7 +273,17 @@ channel = 1
 streams = ["main", "sub"]
 ```
 
-Channels are added by hand in the config for now; the Setup page does not ask for one.
+The Setup page's search does this for you: it finds the NVR or Home Hub, lists the cameras
+on it by channel, and adds the ones you tick under the recorder's login. The blocks above
+are the same thing written by hand.
+
+A camera the search also finds on its own address is offered there unticked, with a
+note naming its channel on the NVR, so each camera is added once. Through the NVR is the
+better default: a camera serves two main stream connections, the NVR holds one, and
+reostream going through the NVR leaves the other for the Reolink app. Added on its own
+address, reostream takes that second one, and the app opening the camera directly in
+Clear is refused. To switch a camera later, search again, tick the other way, and remove
+the old one.
 Every stream works through the recorder (main, sub, extern, and a dual-lens camera's zoom).
 For `zoom_sub`, reostream asks the recorder for the second lens's Fluent stream, as the
 Reolink app does on an RLN36. A recorder that sends nothing for it within 30 seconds is
@@ -303,8 +313,7 @@ Other things that log in to the recorder, each with a connection of its own:
 - the camera's settings page, for each read or save, closed when it is done;
 - two-way audio, for as long as someone is talking;
 - the Setup page's probe, for a few seconds per stream it checks;
-- alerts, one held connection per camera on channel 0 (cameras on other channels of a
-  recorder are not watched for alerts yet).
+- alerts, one held connection for all of the recorder's cameras.
 
 Leave room for those, and for the Reolink app, under the recorder's limit.
 
@@ -619,7 +628,9 @@ MQTT discovery, on the broker Home Assistant uses:
 - a wired camera: Motion, Person, Vehicle and Animal binary sensors, and Face, Other object
   and Visitor (a doorbell press) from the first time the camera reports one;
 - a battery camera: Motion, and its Battery level as a diagnostic sensor;
-- a camera behind an NVR or Home Hub: Motion, only when it has a `motion_topic`.
+- a wired camera behind an NVR or Home Hub: the same as one on its own, heard on the
+  recorder's one alert connection;
+- a battery camera behind a Home Hub: Motion, only when it has a `motion_topic`.
 
 The configs are retained under `homeassistant/`, and every entity is available while
 reostream's MQTT connection is up (`<prefix>/status`, online or offline, with a last will).
@@ -731,9 +742,9 @@ Each camera has:
   last word. The streams a recorder reads keep both sides.
 - a motion sensor, on while the camera reports motion or any object (person, vehicle,
   animal). It is on the camera itself, so the Home app's motion notifications carry the
-  camera's picture: turn them on in the camera's settings in the Home app. A camera on its
-  own address feeds it with its own alerts, no MQTT needed; one behind an NVR or Home Hub
-  gets one only with a `motion_topic`.
+  camera's picture: turn them on in the camera's settings in the Home app. A wired camera
+  feeds it with its own alerts, on its own address or through its NVR, no MQTT needed; a
+  battery camera behind a Home Hub gets one only with a `motion_topic`.
 
 Limits:
 
@@ -752,9 +763,8 @@ Limits:
   and add it again (Settings > HomeKit shows the code).
 - **No recording** to iCloud (HomeKit Secure Video).
 - **Battery cameras are left out,** so the Home app never wakes them.
-- **Cameras behind an NVR or Home Hub** have video and pictures, but no motion sensor
-  unless they have a `motion_topic`: reostream has no alert connection of its own for
-  them.
+- **Battery cameras behind a Home Hub** have video and pictures, but no motion sensor
+  unless they have a `motion_topic`: reostream does not hold the hub open for them.
 
 Pairing keys and pairings are kept in `homekit/` beside `config.toml`; keep it with the
 rest of the data directory, or the Home app has to pair again.

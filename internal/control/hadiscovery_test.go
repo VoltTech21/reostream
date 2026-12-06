@@ -119,16 +119,20 @@ func TestDiscoveryForABatteryCamera(t *testing.T) {
 	}
 }
 
-// A camera behind an NVR has no alert connection, so it has nothing to
-// announce unless something else reports its motion.
+// A wired camera behind an NVR is heard on the recorder's alert
+// connection, so it announces what a camera on its own does; one with no
+// streams announces only the motion a motion_topic reports.
 func TestDiscoveryForARecorderChannel(t *testing.T) {
-	if docs := discoveryByTopic(t, haDiscoveryMessages("reostream", "", []config.Camera{
-		{Name: "ch2", Address: "192.0.2.30", Channel: 2, Streams: []string{"main"}},
-	})); len(docs) != 0 {
-		t.Fatalf("an NVR channel announced %d entities with nothing reporting them", len(docs))
-	}
 	docs := discoveryByTopic(t, haDiscoveryMessages("reostream", "", []config.Camera{
-		{Name: "ch2", Address: "192.0.2.30", Channel: 2, Streams: []string{"main"}, MotionTopic: "frigate/ch2/motion"},
+		{Name: "ch2", Address: "192.0.2.30", Channel: 2, Streams: []string{"main"}},
+	}))
+	for _, o := range []string{"motion", "person", "vehicle", "animal"} {
+		if docs["homeassistant/binary_sensor/reostream_ch2/"+o+"/config"] == nil {
+			t.Fatalf("an NVR channel did not announce %s: %v", o, docs)
+		}
+	}
+	docs = discoveryByTopic(t, haDiscoveryMessages("reostream", "", []config.Camera{
+		{Name: "ch2", Address: "192.0.2.30", Channel: 2, MotionTopic: "frigate/ch2/motion"},
 	}))
 	if len(docs) != 1 || docs["homeassistant/binary_sensor/reostream_ch2/motion/config"] == nil {
 		t.Fatalf("got %v, want motion only", docs)

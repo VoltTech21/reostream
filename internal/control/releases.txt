@@ -1,3 +1,4 @@
+0.2.22	Talk from the page is a session: Talk, then Push to talk, then End. A talk recording lasts exactly that long, is listed as soon as you press End, and plays from the start in Firefox (#55).
 0.2.21	The floodlight button and camera health update live, here and in Home Assistant. Talk from the page works in Firefox ESR (Debian 12) and sounds the same in every browser. Battery cameras kept always on serve main and sub to Frigate like a wired camera. Delete talk recordings, US dates on the Logs page, and talk problems shown in the log.
 0.2.20	A Power switch for battery cameras on a power adapter. Talk from the page stays connected and saves whole conversations. Apple Home shows the talk button only on cameras with a speaker.
 0.2.19	Two-way talk for cameras behind an NVR or Home Hub. The talk echo cut follows the room.

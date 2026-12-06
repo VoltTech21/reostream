@@ -3,6 +3,15 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.22
+
+Talk from the page is now a session you start and end: Talk opens it, Push to talk sends
+your voice while held, and End closes it. A talk recording runs from Talk to End and is in
+Recordings as soon as you press End, at its full length, and it plays from the start in
+Firefox.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.22>
+
 ## 0.2.21
 
 The floodlight button, Home Assistant's floodlight and each camera's health now follow

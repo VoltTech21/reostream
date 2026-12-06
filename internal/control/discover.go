@@ -81,6 +81,12 @@ type DiscoveredCamera struct {
 	UID     string
 	Asleep  bool
 	Battery int
+	// OnRecorder is set when this camera, found on its own address, is
+	// also a channel (OnChannel) on an NVR or Home Hub the same scan found.
+	// It is then offered unticked, so the default adds it once, through
+	// the recorder.
+	OnRecorder string
+	OnChannel  int
 	// Suggested is a starting point for the name field, not a decision.
 	// Derived from the address, so it carries nothing the operator did not
 	// already give us -- see suggestedName.
@@ -597,8 +603,37 @@ func (s *Server) discover(ctx context.Context, ranges []netip.Prefix, user, pass
 		}
 		kept = append(kept, f)
 	}
+	linkToRecorders(kept)
 	res.Found = append(kept, battery...)
 	return res
+}
+
+// linkToRecorders marks each camera found on its own address that is also
+// on a recorder in found. A recorder lists its cameras by the name each
+// camera has, so the camera's own name is what ties the two; a name two
+// channels share ties nothing.
+func linkToRecorders(found []DiscoveredCamera) {
+	type place struct {
+		addr string
+		ch   int
+	}
+	byName := map[string][]place{}
+	for _, f := range found {
+		for _, c := range f.Report.RecorderCams {
+			if n := strings.ToLower(strings.TrimSpace(c.Name)); n != "" {
+				byName[n] = append(byName[n], place{f.Address, c.Channel})
+			}
+		}
+	}
+	for i := range found {
+		f := &found[i]
+		if f.Report.Recorder || f.Report.Err != "" || f.UID != "" {
+			continue
+		}
+		if p := byName[strings.ToLower(strings.TrimSpace(f.Report.DeviceName))]; len(p) == 1 {
+			f.OnRecorder, f.OnChannel = p[0].addr, p[0].ch
+		}
+	}
 }
 
 // searchBattery sends the battery-camera search to every host in ranges

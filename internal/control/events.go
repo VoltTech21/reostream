@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -258,10 +259,11 @@ func (s *Server) syncRelay() {
 	if cfg.Events != nil {
 		ev = *cfg.Events
 	}
-	var names []string
-	for _, c := range cfg.Cameras {
-		if !c.Sleeps() && c.Channel == 0 && len(c.Streams) > 0 {
-			names = append(names, c.Name)
+	single, recorders := alertWatches(cfg.Cameras)
+	names := append([]string(nil), single...)
+	for _, r := range recorders {
+		for _, ch := range sortedKeys(r.channels) {
+			names = append(names, r.channels[ch])
 		}
 	}
 	topics := motionTopics(cfg.Cameras)
@@ -410,24 +412,84 @@ func (s *Server) syncRelay() {
 	for _, name := range names {
 		s.relay.watched[name] = true
 	}
-	for _, name := range names {
+	light := func(camera string, on bool) {
+		if ctx.Err() != nil {
+			return
+		}
+		s.lightPushed(camera, on)
+		// Home Assistant's light follows the light itself, not only
+		// reostream's own commands.
+		if mq != nil {
+			mq.Publish(prefix+"/"+camera+"/light", []byte(haOnOff(on)), 0, true)
+		}
+	}
+	for _, name := range single {
 		cam, err := s.byName(name)
 		if err != nil {
 			continue
 		}
-		go alarms.WatchLight(ctx, name, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle, func(camera string, on bool) {
-			if ctx.Err() != nil {
-				return
-			}
-			s.lightPushed(camera, on)
-			// Home Assistant's light follows the light itself, not only
-			// reostream's own commands.
-			if mq != nil {
-				mq.Publish(prefix+"/"+camera+"/light", []byte(haOnOff(on)), 0, true)
-			}
-		})
+		go alarms.WatchLight(ctx, name, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle, light)
+	}
+	// A recorder's cameras share one alert connection: its session carries
+	// every channel, and it allows only a few connections.
+	for _, r := range recorders {
+		cam, err := s.byName(r.dial)
+		if err != nil {
+			continue
+		}
+		go alarms.WatchRecorder(ctx, r.channels, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle, light)
 	}
 	log.Printf("control: relaying alerts from %d cameras (mqtt %q, frigate %q, homekit %v)", len(names), ev.MQTT, ev.Frigate, listen != nil)
+}
+
+// recorderWatch is one NVR or Home Hub's cameras, watched for alerts
+// over one connection: dial names the camera whose address and login reach
+// the recorder, and channels maps each channel to its camera.
+type recorderWatch struct {
+	dial     string
+	channels map[int]string
+}
+
+// alertWatches splits the wired cameras that are watched for alerts into
+// those on their own, each with its own connection, and those behind an
+// NVR or Home Hub, grouped by recorder. A camera on a channel other than 0
+// is behind one, and so is a channel 0 camera at the same address.
+func alertWatches(cams []config.Camera) (single []string, recorders []recorderWatch) {
+	behind := map[string]bool{}
+	for _, c := range cams {
+		if c.Channel != 0 {
+			behind[c.Address] = true
+		}
+	}
+	at := map[string]int{}
+	for _, c := range cams {
+		if c.Sleeps() || len(c.Streams) == 0 {
+			continue
+		}
+		if !behind[c.Address] {
+			single = append(single, c.Name)
+			continue
+		}
+		i, ok := at[c.Address]
+		if !ok {
+			i = len(recorders)
+			at[c.Address] = i
+			recorders = append(recorders, recorderWatch{dial: c.Name, channels: map[int]string{}})
+		}
+		if _, dup := recorders[i].channels[c.Channel]; !dup {
+			recorders[i].channels[c.Channel] = c.Name
+		}
+	}
+	return single, recorders
+}
+
+func sortedKeys[V any](m map[int]V) []int {
+	out := make([]int, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
 }
 
 // frigateEvents opens a Frigate event when the camera starts seeing an

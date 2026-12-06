@@ -40,7 +40,7 @@
 <span class="tag">{{.Report.Model}}</span>
 </div>
 {{if .Report.RecorderCams}}
-<p class="hint">An NVR or Home Hub. Its cameras are added through it, with its login, so none of them needs its own password.</p>
+<p class="hint">An NVR or Home Hub. Its cameras are added through it, with its login, so none of them needs its own password, and each keeps a free connection for the Reolink app.</p>
 {{$addr := .Address}}
 {{range .Report.RecorderCams}}
 {{$key := printf "%s#%d" $addr .Channel}}
@@ -90,11 +90,14 @@
 <div class="card found-camera" data-address="{{.Address}}">
 <div class="camcard-head">
 <label class="found-pick">
-<input type="checkbox" name="add" value="{{.Address}}"{{if and (not .Report.Err) .Report.Streams}} checked{{end}}>
+<input type="checkbox" name="add" value="{{.Address}}"{{if and (not .Report.Err) .Report.Streams (not .OnRecorder)}} checked{{end}}>
 <strong>{{.Address}}</strong>
 </label>
 {{if .Report.Err}}<span class="pill state-down">needs a password</span>{{else}}<span class="tag">{{.Report.Model}}</span>{{end}}
 </div>
+{{with .OnRecorder}}
+<p class="hint">Also on the NVR at {{.}} (channel {{$.OnChannel}}), ticked there. Through the NVR, the Reolink app can still open this camera directly. Tick it here instead to add it without the NVR.</p>
+{{end}}
 
 {{if .Report.Err}}
 {{/* The scan already found this on the port, so it is a real camera; it

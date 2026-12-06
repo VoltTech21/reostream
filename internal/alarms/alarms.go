@@ -140,6 +140,40 @@ func WatchLight(ctx context.Context, camera string, dial func(context.Context) (
 }
 
 func follow(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), cur *State, fn func(Change), light func(string, bool)) error {
+	return listen(ctx, dial, func(conn *baichuan.Conn, events []baichuan.AlarmEvent) {
+		// A connection opened for one channel of an NVR or Home Hub
+		// still hears every channel's events; keep this camera's. A
+		// recorder calls itself something other than "ipc" at login,
+		// which is what tells its channel 0 from a camera's own.
+		if ch := conn.Channel(); ch != 0 || isRecorder(conn) {
+			kept := events[:0]
+			for _, e := range events {
+				if e.Channel == ch {
+					kept = append(kept, e)
+				}
+			}
+			events = kept
+		}
+		next := stateOf(events)
+		for _, c := range diff(camera, time.Now(), *cur, next) {
+			fn(c)
+		}
+		*cur = next
+	}, func(conn *baichuan.Conn, list []baichuan.FloodlightStatus) {
+		if light == nil {
+			return
+		}
+		for _, f := range list {
+			if f.Channel == conn.Channel() {
+				light(camera, f.On())
+			}
+		}
+	})
+}
+
+// listen holds one alarm session until it fails or ctx ends, handing each
+// alarm push and floodlight report to the callbacks.
+func listen(ctx context.Context, dial func(context.Context) (*baichuan.Conn, error), onEvents func(*baichuan.Conn, []baichuan.AlarmEvent), onLight func(*baichuan.Conn, []baichuan.FloodlightStatus)) error {
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	conn, err := dial(dctx)
 	cancel()
@@ -168,42 +202,17 @@ func follow(ctx context.Context, camera string, dial func(context.Context) (*bai
 				return conn.Err()
 			}
 			if m.Header.MsgID == baichuan.MsgIDFloodlightReport {
-				if light != nil {
-					if list, err := baichuan.ParseFloodlightReport(m.XML); err == nil {
-						for _, f := range list {
-							if f.Channel == conn.Channel() {
-								light(camera, f.On())
-							}
-						}
-					}
+				if list, err := baichuan.ParseFloodlightReport(m.XML); err == nil {
+					onLight(conn, list)
 				}
 				continue
 			}
 			if !baichuan.IsAlarmEvent(m) {
 				continue
 			}
-			events, err := baichuan.ParseAlarmEvents(m.XML)
-			if err != nil {
-				continue
+			if events, err := baichuan.ParseAlarmEvents(m.XML); err == nil {
+				onEvents(conn, events)
 			}
-			// A connection opened for one channel of an NVR or Home Hub
-			// still hears every channel's events; keep this camera's. A
-			// recorder calls itself something other than "ipc" at login,
-			// which is what tells its channel 0 from a camera's own.
-			if ch := conn.Channel(); ch != 0 || isRecorder(conn) {
-				kept := events[:0]
-				for _, e := range events {
-					if e.Channel == ch {
-						kept = append(kept, e)
-					}
-				}
-				events = kept
-			}
-			next := stateOf(events)
-			for _, c := range diff(camera, time.Now(), *cur, next) {
-				fn(c)
-			}
-			*cur = next
 		}
 	}
 }
