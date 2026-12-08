@@ -3,8 +3,10 @@ package control
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -264,6 +266,12 @@ func TestNightBook(t *testing.T) {
 	if b.night("pano") {
 		t.Fatal("a camera not heard from is at night")
 	}
+	if first, changed := b.set("pano", true); !first || changed {
+		t.Fatal("the first mode heard is not reported as first")
+	}
+	if first, changed := b.set("pano", false); first || !changed {
+		t.Fatal("a switch is not reported as a change")
+	}
 	b.set("pano", true)
 	if !b.night("pano") || b.night("fisheye") {
 		t.Fatal("night not kept per camera")
@@ -288,3 +296,28 @@ func TestCameraFormKeepsLightFollows(t *testing.T) {
 		t.Fatalf("round trip lost light fields: %+v", got)
 	}
 }
+
+func TestFirstReportsAreOneLine(t *testing.T) {
+	old := reportWindow
+	reportWindow = 30 * time.Millisecond
+	t.Cleanup(func() { reportWindow = old })
+	var buf strings.Builder
+	var mu sync.Mutex
+	log.SetOutput(writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return buf.Write(p) }))
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	s := &Server{}
+	s.lightPushed("garage", false)
+	s.nightPushed("garage", false)
+	time.Sleep(80 * time.Millisecond)
+	s.nightPushed("garage", true) // a change: its own line, at once
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if strings.Count(out, "garage reports: floodlight off, day") != 1 || !strings.Contains(out, "garage: the camera says night") || strings.Count(out, "\n") != 2 {
+		t.Fatalf("log:\n%s", out)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

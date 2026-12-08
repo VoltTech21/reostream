@@ -443,7 +443,7 @@ func (s *Server) syncRelay() {
 			Light: light,
 			DayNight: func(camera string, night bool) {
 				if ctx.Err() == nil {
-					s.nights.set(camera, night)
+					s.nightPushed(camera, night)
 				}
 			},
 		})

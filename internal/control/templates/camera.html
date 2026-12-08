@@ -936,11 +936,14 @@ window.addEventListener("load", function () {
 {{end}}
 
 {{define "sound"}}
-<section class="sound" data-camera="{{.Camera.Name}}">
+<section class="sound" data-camera="{{.Camera.Name}}" data-max="10">
 <div class="sec-head"><h2>Custom siren sound</h2><span class="sec-where">on camera</span></div>
-<p class="hint">Any audio file up to 5 seconds (longer is cut). Plays from the camera's speaker as the siren and the sound test.</p>
+<p class="hint">Upload a file or Record one here. It plays from the camera's speaker as the siren, and as the sound test.</p>
+{{template "soundspec" 10}}
 <div class="zone-actions">
 <input type="file" class="sound-file" accept="audio/*" aria-label="Sound file">
+<button type="button" class="quiet sound-rec" hidden>Record</button>
+<button type="button" class="linkish sound-listen" hidden>Listen</button>
 <button type="button" class="sound-upload" disabled>Upload</button>
 <button type="button" class="linkish sound-test">Play on camera</button>
 </div>
@@ -971,9 +974,12 @@ window.addEventListener("load", function () {
 </section>
 <section class="sound" data-camera="{{.Camera.Name}}" data-max="30" data-upload="clip" data-test="clip/test" data-confirm="Play the clip out loud on the camera?">
 <div class="sec-head"><h2>Clip</h2><span class="sec-where">reostream</span></div>
-<p class="hint">{{if $sc.ClipSeconds}}Saved: {{printf "%.1f" $sc.ClipSeconds}} seconds.{{else}}None saved yet.{{end}} Any audio file, up to 30 seconds (longer files are cut). Kept by reostream and played over talk, so it can be longer than the siren's 5 seconds.</p>
+<p class="hint">{{if $sc.ClipSeconds}}Saved: {{printf "%.1f" $sc.ClipSeconds}} seconds.{{else}}None saved yet.{{end}} Upload a file or Record one here. Kept by reostream and played over talk, so it can be longer than the siren's 10 seconds.</p>
+{{template "soundspec" 30}}
 <div class="zone-actions">
 <input type="file" class="sound-file" accept="audio/*" aria-label="Clip file">
+<button type="button" class="quiet sound-rec" hidden>Record</button>
+<button type="button" class="linkish sound-listen" hidden>Listen</button>
 <button type="button" class="sound-upload" disabled>Upload</button>
 <button type="button" class="linkish sound-test">Play on camera</button>
 </div>
@@ -984,7 +990,8 @@ window.addEventListener("load", function () {
 {{define "replies"}}
 <section class="sound" data-camera="{{.Camera.Name}}" data-max="30" data-upload="replies" data-named="1" data-test="" data-confirm="">
 <div class="sec-head"><h2>Quick replies</h2><span class="sec-where">reostream</span></div>
-<p class="hint">Named clips, each a button beside Talk on the Live tab, played through the speaker at a press. Up to 30 seconds each. Kept by reostream; nothing is stored on the camera.</p>
+<p class="hint">Named clips, each a button beside Talk on the Live tab, played through the speaker at a press. Upload a file or Record one. Kept by reostream; nothing is stored on the camera.</p>
+{{template "soundspec" 30}}
 {{range .Replies}}
 <div class="setting">
 <p>{{.Name}} <span class="hint">{{printf "%.1f" .Seconds}} s</span></p>
@@ -997,6 +1004,8 @@ window.addEventListener("load", function () {
 <div class="zone-actions">
 <input type="text" class="sound-name" placeholder="Name, e.g. Be right there" aria-label="Reply name" maxlength="40">
 <input type="file" class="sound-file" accept="audio/*" aria-label="Reply file">
+<button type="button" class="quiet sound-rec" hidden>Record</button>
+<button type="button" class="linkish sound-listen" hidden>Listen</button>
 <button type="button" class="sound-upload" disabled>Add</button>
 </div>
 <p class="hint sound-msg" aria-live="polite"></p>
@@ -1014,6 +1023,8 @@ window.addEventListener("load", function () {
 </form>
 </section>
 {{end}}
+
+{{define "soundspec"}}<p class="hint">Any audio file (MP3, WAV, M4A...), up to {{.}} seconds; longer is cut. Record needs https or localhost, as Talk does.</p>{{end}}
 
 {{define "tracklimit"}}
 {{$t := .T}}{{$ := .P}}

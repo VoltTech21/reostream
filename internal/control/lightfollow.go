@@ -311,19 +311,29 @@ type nightBook struct {
 	m  map[string]bool
 }
 
-func (b *nightBook) set(camera string, night bool) {
+// set records camera's mode and reports whether it is the first heard and
+// whether it changed.
+func (b *nightBook) set(camera string, night bool) (first, changed bool) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	was, known := b.m[camera]
 	if b.m == nil {
 		b.m = map[string]bool{}
 	}
 	b.m[camera] = night
-	b.mu.Unlock()
-	if !known || was != night {
-		mode := "day"
-		if night {
-			mode = "night"
-		}
+	return !known, known && was != night
+}
+
+// nightPushed is the alert connection's day and night mode.
+func (s *Server) nightPushed(camera string, night bool) {
+	mode := "day"
+	if night {
+		mode = "night"
+	}
+	switch first, changed := s.nights.set(camera, night); {
+	case first:
+		s.reports.add(camera, mode)
+	case changed:
 		log.Printf("control: %s: the camera says %s", camera, mode)
 	}
 }
@@ -332,4 +342,40 @@ func (b *nightBook) night(camera string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.m[camera]
+}
+
+// reportBatch gathers what each camera first says on connecting, its
+// floodlight and its day or night, into one log line per camera, instead of
+// a line per fact per camera every time the alerts reconnect. A change
+// afterwards is an event and is logged at once.
+type reportBatch struct {
+	mu      sync.Mutex
+	pending map[string][]string
+}
+
+// reportWindow is how long a camera's first facts are gathered: the
+// floodlight report comes at login and day or night within dayNightQuiet.
+var reportWindow = 5 * time.Second
+
+func (b *reportBatch) add(camera, fact string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pending == nil {
+		b.pending = map[string][]string{}
+	}
+	first := len(b.pending[camera]) == 0
+	b.pending[camera] = append(b.pending[camera], fact)
+	if first {
+		time.AfterFunc(reportWindow, func() { b.flush(camera) })
+	}
+}
+
+func (b *reportBatch) flush(camera string) {
+	b.mu.Lock()
+	facts := b.pending[camera]
+	delete(b.pending, camera)
+	b.mu.Unlock()
+	if len(facts) > 0 {
+		log.Printf("control: %s reports: %s", camera, strings.Join(facts, ", "))
+	}
 }

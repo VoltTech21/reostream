@@ -688,7 +688,7 @@ unless the container has `TZ` set, for example `-e TZ=America/Chicago`.
 
 A camera with a speaker can play a clip of your own when Frigate sees someone, instead of
 its siren on its own detection. reostream plays the clip over two-way talk, so it is not held
-to the siren's 5 seconds or to the one sound the camera stores.
+to the siren's 10 seconds or to the one sound the camera stores.
 
 On the camera's Audio page, upload the clip under **Clip** (any audio file, up to 30
 seconds) and try it with **Play on camera**. Then under **Sound on detection** choose

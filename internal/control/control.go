@@ -185,7 +185,9 @@ type Server struct {
 	nights nightBook
 	// clips keeps one sound_follows clip at a time on each camera.
 	clips clipPlayer
-	opts  Options
+	// reports gathers each camera's first facts into one log line.
+	reports reportBatch
+	opts    Options
 
 	// relay is this server's alert relay (events.go). One per server, not
 	// per process: a relay left on by one server dialed the next one's

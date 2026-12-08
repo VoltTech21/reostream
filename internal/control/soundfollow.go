@@ -22,7 +22,7 @@ import (
 // sound_follows: a camera's saved clip played through its own speaker, over
 // talk, when Frigate sees what the rule names, instead of the camera's siren
 // on the camera's own detection. Talk rather than the siren because the
-// siren takes at most 5 seconds and plays only the one sound the camera
+// siren takes at most 10 seconds and plays only the one sound the camera
 // holds, and because talk is what every camera with a speaker here takes
 // (docs/camera-capabilities.md).
 

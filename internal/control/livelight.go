@@ -76,7 +76,10 @@ func (b *lightBook) dropLive() {
 
 // lightPushed is the alert connection's floodlight report.
 func (s *Server) lightPushed(camera string, on bool) {
-	if was, ok := s.lights.get(camera); !ok || !was.Live || was.Lit != on {
+	switch was, ok := s.lights.get(camera); {
+	case !ok || !was.Live:
+		s.reports.add(camera, "floodlight "+onOff(on))
+	case was.Lit != on:
 		log.Printf("control: %s: the camera reports its floodlight %s", camera, onOff(on))
 	}
 	s.lights.set(camera, lightState{Known: true, Lit: on, At: time.Now(), Live: true})
