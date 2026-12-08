@@ -21,6 +21,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// The image has no zoneinfo, and light_hours is read on the local
+	// clock, which TZ sets only if Go can find the zone.
+	_ "time/tzdata"
 
 	"github.com/VoltTech21/reostream/internal/baichuan"
 	"github.com/VoltTech21/reostream/internal/config"

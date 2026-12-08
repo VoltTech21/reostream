@@ -1,6 +1,7 @@
 package alarms
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -45,5 +46,27 @@ func TestDoorbellPressIsVisitorNotMotion(t *testing.T) {
 	ev[0].Status = "MD,visitor"
 	if s := stateOf(ev); !s.Motion || len(s.Objects) != 1 {
 		t.Fatalf("MD,visitor: got %+v", s)
+	}
+}
+
+// Captured from an E1 fisheye with its lens covered (2026-12-08).
+const dayNightPush = `<?xml version="1.0" encoding="UTF-8" ?> <body> <DayNightEventList version="1.1"> <DayNightEvent version="1.1"> <channelId>0</channelId> <switching>1</switching> <mode>night</mode> </DayNightEvent> </DayNightEventList> </body>`
+
+func TestDayNightPushIsNotAnAlarm(t *testing.T) {
+	list, ok := baichuan.ParseDayNight([]byte(dayNightPush))
+	if !ok || len(list) != 1 || !list[0].Night || !list[0].Switching || list[0].Channel != 0 {
+		t.Fatalf("got %+v %v", list, ok)
+	}
+	// Read as an alarm it has no events: the watcher must not take that
+	// as "nothing seen" and end motion in progress.
+	if ev, err := baichuan.ParseAlarmEvents([]byte(dayNightPush)); err != nil || len(ev) != 0 {
+		t.Fatalf("as an alarm: %+v %v", ev, err)
+	}
+	day, ok := baichuan.ParseDayNight([]byte(strings.Replace(strings.Replace(dayNightPush, "night</mode>", "day</mode>", 1), "<switching>1", "<switching>0", 1)))
+	if !ok || day[0].Night || day[0].Switching {
+		t.Fatalf("day: %+v", day)
+	}
+	if _, ok := baichuan.ParseDayNight([]byte(`<?xml version="1.0" encoding="UTF-8" ?><body><AlarmEventList version="1.1"><AlarmEvent version="1.1"><channelId>0</channelId><status>MD</status></AlarmEvent></AlarmEventList></body>`)); ok {
+		t.Fatal("an alarm read as day and night")
 	}
 }

@@ -63,6 +63,54 @@ type Camera struct {
 	// wakes it for the motion so its presence stream carries it live.
 	MotionTopic string `toml:"motion_topic"`
 
+	// LightFollows names a Frigate camera whose detections, heard on the
+	// [events] broker, light this camera's floodlight: on while a matching
+	// object is in view and LightHold seconds after the last one leaves.
+	// It lets Frigate decide what is worth lighting instead of the
+	// camera's own detection, which on a parking lot lights for every car
+	// on the road. Set the camera's own light to off so the two do not
+	// both drive it. reostream only puts out a light it lit, so a light
+	// someone switched on by hand stays on.
+	LightFollows string `toml:"light_follows"`
+	// LightLabels are the Frigate labels that light it; person when empty.
+	LightLabels []string `toml:"light_labels"`
+	// LightZones, when set, light it only for an object in one of these
+	// Frigate zones; empty is anywhere in the picture.
+	LightZones []string `toml:"light_zones"`
+	// LightHold is how long the light stays on after the last matching
+	// object leaves, in seconds; 60 when 0.
+	LightHold int `toml:"light_hold"`
+	// LightHours limits it to a time of day, "HH:MM-HH:MM" on this
+	// machine's clock (set TZ in a container), and may wrap midnight:
+	// "17:00-07:00". "dark" is while the camera's own light sensor has
+	// it at night, as the camera's own trigger works. Empty is any time.
+	LightHours string `toml:"light_hours"`
+	// LightControl is who drives the light: "frigate" (the default when
+	// light_follows is set) or "camera", which hands it back to the
+	// camera's own trigger and keeps the light_* lines for switching back.
+	LightControl string `toml:"light_control"`
+
+	// SoundFollows names a Frigate camera whose detections play this
+	// camera's saved clip through its speaker, over talk, rather than the
+	// camera's own siren on its own detection. The clip is uploaded on the
+	// camera's Audio page. One play per object, then SoundCooldown.
+	SoundFollows string   `toml:"sound_follows"`
+	SoundLabels  []string `toml:"sound_labels"`
+	SoundZones   []string `toml:"sound_zones"`
+	// SoundHours is as LightHours, "dark" included.
+	SoundHours string `toml:"sound_hours"`
+	// SoundCooldown is the least time between two plays, in seconds; 60
+	// when 0.
+	SoundCooldown int `toml:"sound_cooldown"`
+	// SoundControl is as LightControl: "camera" pauses the rule.
+	SoundControl string `toml:"sound_control"`
+
+	// ReplyOnPress names a quick reply (uploaded on the Audio page) that a
+	// doorbell plays when its button is pressed and nobody answers within
+	// ReplyWait seconds; 0 plays it at once. Empty is off.
+	ReplyOnPress string `toml:"reply_on_press"`
+	ReplyWait    int    `toml:"reply_wait"`
+
 	// AlwaysOn keeps a battery camera (see Sleeps) streaming around the
 	// clock, like a wired camera, instead of sleeping between viewers and
 	// motion. Only for a battery camera on constant power: on its battery
@@ -262,6 +310,9 @@ type EventsConfig struct {
 	// Frigate is Frigate's API, e.g. "http://192.0.2.5:5000": an object the
 	// camera sees becomes a Frigate event on the camera of the same name.
 	Frigate string
+	// FrigatePrefix is Frigate's MQTT topic_prefix, which light_follows
+	// listens under; "frigate" when empty.
+	FrigatePrefix string `toml:"frigate_prefix"`
 	// FrigateMotion also sends plain motion to Frigate, which finds motion
 	// itself, so it is off unless asked for.
 	FrigateMotion bool `toml:"frigate_motion"`
@@ -274,6 +325,14 @@ type EventsConfig struct {
 	// The release read is the only call reostream makes to the internet;
 	// false keeps it from making it.
 	UpdateCheck *bool `toml:"update_check"`
+	// Webhooks are URLs each camera event is POSTed to as JSON, the same
+	// body as prefix/camera/event: {"camera", "kind", "on", "time"}.
+	Webhooks []string `toml:"webhooks"`
+	// WebhookKinds limits the webhooks to these kinds (motion, person,
+	// vehicle, animal, visitor, ...); empty is every kind. WebhookEnds also
+	// sends each kind ending, not only starting.
+	WebhookKinds []string `toml:"webhook_kinds"`
+	WebhookEnds  bool     `toml:"webhook_ends"`
 }
 
 // ChecksForUpdates reports update_check: on unless set false.
@@ -473,6 +532,13 @@ func LoadRaw(path string) (*Config, error) {
 // harmless redundancy, it is two runners that will fight for one session
 // and the loser blocks the winner until the camera times the session out.
 func (c *Config) Validate() error {
+	if c.Events != nil {
+		for _, u := range c.Events.Webhooks {
+			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				return fmt.Errorf("[events] webhooks: %q is not an http or https URL", u)
+			}
+		}
+	}
 	if c.Control != nil && c.Control.Listen != "" &&
 		c.Control.Password == "" && !c.Control.AllowNoPassword {
 		return fmt.Errorf("control: listen is set with no password; set one or set allow_no_password = true")
@@ -534,6 +600,18 @@ func (c *Config) Validate() error {
 		}
 		if cam.MotionTopic != "" && (c.Events == nil || c.Events.MQTT == "") {
 			return fmt.Errorf("camera %q: motion_topic needs an [events] section with mqtt", cam.Name)
+		}
+		if err := cam.validateLight(c.Events); err != nil {
+			return err
+		}
+		if err := cam.validateSound(c.Events); err != nil {
+			return err
+		}
+		if cam.ReplyWait < 0 || cam.ReplyWait > 120 {
+			return fmt.Errorf("camera %q: reply_wait is %d; use 0 to 120 seconds", cam.Name, cam.ReplyWait)
+		}
+		if cam.ReplyWait != 0 && cam.ReplyOnPress == "" {
+			return fmt.Errorf("camera %q: reply_wait needs reply_on_press", cam.Name)
 		}
 		if r := cam.Rotate; r != nil && *r != 0 && *r != 90 && *r != 180 && *r != 270 {
 			return fmt.Errorf("camera %q: rotate is %d; use 0, 90, 180 or 270", cam.Name, *r)
@@ -624,4 +702,131 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+// FrigateSound reports whether reostream plays cam's clip from Frigate.
+func (cam Camera) FrigateSound() bool {
+	return cam.SoundFollows != "" && cam.SoundControl != "camera"
+}
+
+func (cam Camera) validateSound(ev *EventsConfig) error {
+	switch cam.SoundControl {
+	case "", "camera":
+	case "frigate":
+		if cam.SoundFollows == "" {
+			return fmt.Errorf("camera %q: sound_control = \"frigate\" needs sound_follows, the Frigate camera", cam.Name)
+		}
+	default:
+		return fmt.Errorf("camera %q: sound_control is %q; use \"frigate\" or \"camera\"", cam.Name, cam.SoundControl)
+	}
+	if cam.SoundControl == "camera" {
+		return nil
+	}
+	if cam.SoundFollows == "" {
+		if len(cam.SoundLabels) > 0 || len(cam.SoundZones) > 0 || cam.SoundCooldown != 0 || cam.SoundHours != "" {
+			return fmt.Errorf("camera %q: sound_labels, sound_zones, sound_cooldown and sound_hours need sound_follows", cam.Name)
+		}
+		return nil
+	}
+	if ev == nil || ev.MQTT == "" {
+		return fmt.Errorf("camera %q: sound_follows needs an [events] section with mqtt", cam.Name)
+	}
+	if cam.Sleeps() {
+		return fmt.Errorf("camera %q: sound_follows is for a wired camera", cam.Name)
+	}
+	if cam.SoundCooldown < 0 || cam.SoundCooldown > 86400 {
+		return fmt.Errorf("camera %q: sound_cooldown is %d; use 0 to 86400 seconds", cam.Name, cam.SoundCooldown)
+	}
+	if LightHoursDark(cam.SoundHours) {
+		if cam.Channel != 0 {
+			return fmt.Errorf("camera %q: sound_hours = \"dark\" needs the camera itself, not a recorder channel", cam.Name)
+		}
+	} else if cam.SoundHours != "" {
+		if _, _, err := ParseHours(cam.SoundHours); err != nil {
+			return fmt.Errorf("camera %q: sound_hours: %v", cam.Name, err)
+		}
+	}
+	return nil
+}
+
+// FrigateLights reports whether reostream drives cam's light from Frigate.
+func (cam Camera) FrigateLights() bool {
+	return cam.LightFollows != "" && cam.LightControl != "camera"
+}
+
+func (cam Camera) validateLight(ev *EventsConfig) error {
+	switch cam.LightControl {
+	case "", "camera":
+	case "frigate":
+		if cam.LightFollows == "" {
+			return fmt.Errorf("camera %q: light_control = \"frigate\" needs light_follows, the Frigate camera", cam.Name)
+		}
+	default:
+		return fmt.Errorf("camera %q: light_control is %q; use \"frigate\" or \"camera\"", cam.Name, cam.LightControl)
+	}
+	if cam.LightControl == "camera" {
+		// Kept for switching back, not run, so nothing it needs is
+		// required now; it is checked again when it is switched on.
+		return nil
+	}
+	if cam.LightFollows == "" {
+		if len(cam.LightLabels) > 0 || len(cam.LightZones) > 0 || cam.LightHold != 0 || cam.LightHours != "" {
+			return fmt.Errorf("camera %q: light_labels, light_zones, light_hold and light_hours need light_follows", cam.Name)
+		}
+		return nil
+	}
+	if ev == nil || ev.MQTT == "" {
+		return fmt.Errorf("camera %q: light_follows needs an [events] section with mqtt", cam.Name)
+	}
+	if cam.Sleeps() {
+		// Lighting it would wake it, and it would report nothing until it
+		// had, so it would miss the start of everything it should light.
+		return fmt.Errorf("camera %q: light_follows is for a wired camera", cam.Name)
+	}
+	if cam.LightHold < 0 || cam.LightHold > 3600 {
+		return fmt.Errorf("camera %q: light_hold is %d; use 0 to 3600 seconds", cam.Name, cam.LightHold)
+	}
+	if LightHoursDark(cam.LightHours) {
+		// The mode comes from the camera's own alarm session, which a
+		// channel behind a recorder does not have.
+		if cam.Channel != 0 {
+			return fmt.Errorf("camera %q: light_hours = \"dark\" needs the camera itself, not a recorder channel", cam.Name)
+		}
+	} else if cam.LightHours != "" {
+		if _, _, err := ParseHours(cam.LightHours); err != nil {
+			return fmt.Errorf("camera %q: light_hours: %v", cam.Name, err)
+		}
+	}
+	return nil
+}
+
+// LightHoursDark reports whether light_hours asks for the camera's own day
+// and night mode rather than a clock window.
+func LightHoursDark(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "dark") }
+
+// ParseHours reads "HH:MM-HH:MM" as minutes after midnight. From and to
+// may be the same only as a mistake, so that is refused.
+func ParseHours(s string) (from, to int, err error) {
+	a, b, ok := strings.Cut(strings.ReplaceAll(s, " ", ""), "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("%q is not HH:MM-HH:MM", s)
+	}
+	if from, err = parseClock(a); err != nil {
+		return 0, 0, err
+	}
+	if to, err = parseClock(b); err != nil {
+		return 0, 0, err
+	}
+	if from == to {
+		return 0, 0, fmt.Errorf("%q starts and ends at the same time; leave it out for any time", s)
+	}
+	return from, to, nil
+}
+
+func parseClock(s string) (int, error) {
+	var h, m int
+	if n, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil || n != 2 || len(s) < 4 || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, fmt.Errorf("%q is not a time of day, HH:MM", s)
+	}
+	return h*60 + m, nil
 }

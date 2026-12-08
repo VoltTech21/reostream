@@ -109,5 +109,41 @@ func ParseAlarmEvents(doc []byte) ([]AlarmEvent, error) {
 	return out, nil
 }
 
+// DayNight is the camera's own day and night switch, as its light sensor
+// decides it: the IR cut filter, the IR lights and black and white.
+//
+// It arrives on message 33 too, as a DayNightEventList in place of the
+// AlarmEventList. Captured on an E1 fisheye and its lens covered by hand
+// (2026-12-08): switching 1 with the mode it is going to as the filter
+// starts to move, then switching 0 about 8 s later once it has. A fresh
+// session to a camera already at night hears the current mode within a
+// second of message 31; one in daylight hears nothing.
+type DayNight struct {
+	Channel   int
+	Night     bool
+	Switching bool
+}
+
+// ParseDayNight reads a DayNightEventList; ok is false for any other
+// message 33.
+func ParseDayNight(doc []byte) (list []DayNight, ok bool) {
+	var d struct {
+		List *struct {
+			Events []struct {
+				Channel   int    `xml:"channelId"`
+				Switching int    `xml:"switching"`
+				Mode      string `xml:"mode"`
+			} `xml:"DayNightEvent"`
+		} `xml:"DayNightEventList"`
+	}
+	if xml.Unmarshal(doc, &d) != nil || d.List == nil {
+		return nil, false
+	}
+	for _, e := range d.List.Events {
+		list = append(list, DayNight{Channel: e.Channel, Night: strings.EqualFold(strings.TrimSpace(e.Mode), "night"), Switching: e.Switching == 1})
+	}
+	return list, true
+}
+
 // IsAlarmEvent reports whether a message is an alarm push.
 func IsAlarmEvent(m Message) bool { return m.Header.MsgID == msgAlarmEvent }

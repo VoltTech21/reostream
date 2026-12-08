@@ -279,11 +279,14 @@ func (s *Server) syncRelay() {
 	listen := s.relay.listen
 	s.relay.mu.Unlock()
 	key := ""
-	if ev.MQTT != "" || ev.Frigate != "" || listen != nil {
+	// Each of these needs the cameras' own alerts heard: an auto reply
+	// does even with nothing to send them to.
+	if ev.MQTT != "" || ev.Frigate != "" || listen != nil || len(ev.Webhooks) > 0 || len(pressRulesKey(cfg.Cameras)) > 0 {
 		b, _ := json.Marshal(ev)
 		t, _ := json.Marshal(topics)
 		d, _ := json.Marshal(discovery)
-		key = string(b) + "|" + strings.Join(names, ",") + "|" + string(t) + "|" + string(d) + "|" + fmt.Sprint(listen != nil)
+		l, _ := json.Marshal([]any{lightRules(cfg.Cameras), soundRules(cfg.Cameras), pressRulesKey(cfg.Cameras)})
+		key = string(b) + "|" + strings.Join(names, ",") + "|" + string(t) + "|" + string(d) + "|" + fmt.Sprint(listen != nil) + "|" + string(l)
 	}
 	s.relay.mu.Lock()
 	defer s.relay.mu.Unlock()
@@ -336,6 +339,8 @@ func (s *Server) syncRelay() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.relay.cancel = cancel
 	version := buildVersion()
+	hooks := newWebhookSender(ctx, ev, version)
+	presses := newPressReplier(s, cfg.Cameras)
 	fr := &frigateEvents{base: strings.TrimRight(ev.Frigate, "/"), motion: ev.FrigateMotion, open: map[string]string{}}
 	var pubMu sync.Mutex
 	handle := func(c alarms.Change) {
@@ -374,6 +379,10 @@ func (s *Server) syncRelay() {
 				notes = append(notes, note)
 			}
 		}
+		if c.Kind == "visitor" && c.On {
+			presses.press(ctx, c.Camera, c.Time)
+		}
+		hooks.send(e)
 		e.Note = strings.Join(notes, "; ")
 		s.relay.remember(e)
 	}
@@ -404,6 +413,8 @@ func (s *Server) syncRelay() {
 	}
 	if ev.MQTT != "" {
 		s.listenCommands(ctx, mq, ev, prefix, cfg.Cameras)
+		s.followLights(ctx, mq, ev, prefix, cfg.Cameras)
+		s.followSounds(ctx, ev, cfg.Cameras)
 	}
 	if len(discovery) > 0 {
 		s.startDiscovery(ctx, mq, ev, prefix, cfg.Cameras, discovery)
@@ -428,7 +439,14 @@ func (s *Server) syncRelay() {
 		if err != nil {
 			continue
 		}
-		go alarms.WatchLight(ctx, name, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle, light)
+		go alarms.WatchWith(ctx, name, func(ctx context.Context) (*baichuan.Conn, error) { return s.dial(ctx, cam) }, handle, alarms.Hooks{
+			Light: light,
+			DayNight: func(camera string, night bool) {
+				if ctx.Err() == nil {
+					s.nights.set(camera, night)
+				}
+			},
+		})
 	}
 	// A recorder's cameras share one alert connection: its session carries
 	// every channel, and it allows only a few connections.
@@ -644,6 +662,17 @@ func (s *Server) saveEventsPage(w http.ResponseWriter, r *http.Request) {
 			ev.MQTTPassword = cfg.Events.MQTTPassword // the box is blank, not cleared
 		}
 	}
+	for _, line := range strings.Split(r.FormValue("webhooks"), "\n") {
+		if u := strings.TrimSpace(line); u != "" {
+			ev.Webhooks = append(ev.Webhooks, u)
+		}
+	}
+	ev.WebhookKinds = splitList(r.FormValue("webhook_kinds"))
+	ev.WebhookEnds = r.FormValue("webhook_ends") == "1"
+	// Not on this form, so kept as the file has it.
+	if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil && cfg.Events != nil {
+		ev.FrigatePrefix = cfg.Events.FrigatePrefix
+	}
 	if ev.Frigate != "" && !strings.HasPrefix(ev.Frigate, "http://") && !strings.HasPrefix(ev.Frigate, "https://") {
 		ev.Frigate = "http://" + ev.Frigate
 	}
@@ -654,8 +683,16 @@ func (s *Server) saveEventsPage(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(&b, "%s = %q\n", kv[0], kv[1])
 		}
 	}
+	if ev.FrigatePrefix != "" {
+		fmt.Fprintf(&b, "frigate_prefix = %q\n", ev.FrigatePrefix)
+	}
 	if ev.FrigateMotion {
 		b.WriteString("frigate_motion = true\n")
+	}
+	writeTOMLList(&b, "webhooks", ev.Webhooks)
+	writeTOMLList(&b, "webhook_kinds", ev.WebhookKinds)
+	if ev.WebhookEnds {
+		b.WriteString("webhook_ends = true\n")
 	}
 	if ev.HADiscovery {
 		b.WriteString("ha_discovery = true\n")
@@ -674,4 +711,26 @@ func (s *Server) saveEventsPage(w http.ResponseWriter, r *http.Request) {
 		s.setFlash(w, r, Flash{Outcome: "confirmed", Message: "Saved"})
 	}
 	http.Redirect(w, r, "/settings/events", http.StatusSeeOther)
+}
+
+func writeTOMLList(b *strings.Builder, key string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	q := make([]string, len(values))
+	for i, v := range values {
+		q[i] = fmt.Sprintf("%q", v)
+	}
+	fmt.Fprintf(b, "%s = [%s]\n", key, strings.Join(q, ", "))
+}
+
+// pressRulesKey is what of the cameras' auto replies the relay depends on.
+func pressRulesKey(cams []config.Camera) []string {
+	var out []string
+	for _, c := range cams {
+		if c.ReplyOnPress != "" {
+			out = append(out, fmt.Sprintf("%s=%s/%d", c.Name, c.ReplyOnPress, c.ReplyWait))
+		}
+	}
+	return out
 }

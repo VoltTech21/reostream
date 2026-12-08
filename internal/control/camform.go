@@ -169,6 +169,20 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 		cam.RecordTalk = existing.RecordTalk
 		cam.OneConnection = existing.OneConnection
 		cam.HomeKitMain = existing.HomeKitMain
+		cam.LightFollows = existing.LightFollows
+		cam.LightLabels = existing.LightLabels
+		cam.LightZones = existing.LightZones
+		cam.LightHold = existing.LightHold
+		cam.LightHours = existing.LightHours
+		cam.LightControl = existing.LightControl
+		cam.SoundFollows = existing.SoundFollows
+		cam.SoundLabels = existing.SoundLabels
+		cam.SoundZones = existing.SoundZones
+		cam.SoundHours = existing.SoundHours
+		cam.SoundCooldown = existing.SoundCooldown
+		cam.SoundControl = existing.SoundControl
+		cam.ReplyOnPress = existing.ReplyOnPress
+		cam.ReplyWait = existing.ReplyWait
 		cfg.Cameras[i] = cam
 		// cfg.Validate: the daemon's own validation runs over the whole
 		// config, so a form submission is held to exactly the rules
@@ -385,6 +399,40 @@ func cameraBlockText(cam config.Camera) string {
 	}
 	if cam.HomeKitMain {
 		b.WriteString("homekit_main = true\n")
+	}
+	if cam.LightFollows != "" {
+		fmt.Fprintf(&b, "light_follows = %q\n", cam.LightFollows)
+	}
+	writeList("light_labels", cam.LightLabels)
+	writeList("light_zones", cam.LightZones)
+	if cam.LightHold != 0 {
+		fmt.Fprintf(&b, "light_hold = %d\n", cam.LightHold)
+	}
+	if cam.LightHours != "" {
+		fmt.Fprintf(&b, "light_hours = %q\n", cam.LightHours)
+	}
+	if cam.LightControl != "" {
+		fmt.Fprintf(&b, "light_control = %q\n", cam.LightControl)
+	}
+	if cam.SoundFollows != "" {
+		fmt.Fprintf(&b, "sound_follows = %q\n", cam.SoundFollows)
+	}
+	writeList("sound_labels", cam.SoundLabels)
+	writeList("sound_zones", cam.SoundZones)
+	if cam.SoundHours != "" {
+		fmt.Fprintf(&b, "sound_hours = %q\n", cam.SoundHours)
+	}
+	if cam.SoundCooldown != 0 {
+		fmt.Fprintf(&b, "sound_cooldown = %d\n", cam.SoundCooldown)
+	}
+	if cam.SoundControl != "" {
+		fmt.Fprintf(&b, "sound_control = %q\n", cam.SoundControl)
+	}
+	if cam.ReplyOnPress != "" {
+		fmt.Fprintf(&b, "reply_on_press = %q\n", cam.ReplyOnPress)
+	}
+	if cam.ReplyWait != 0 {
+		fmt.Fprintf(&b, "reply_wait = %d\n", cam.ReplyWait)
 	}
 	return b.String()
 }

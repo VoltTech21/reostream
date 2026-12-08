@@ -101,6 +101,11 @@
 <span class="talk-rec" id="talk-rec" title="Recording; saved when you press End" hidden><span class="rec-dot"></span><span id="talk-rec-text">0:00</span></span>
 </div>
 <p class="hint talk-status" id="talk-status" aria-live="polite" hidden></p>
+{{if .Replies}}<div class="zone-actions replies" data-camera="{{.Camera.Name}}">
+<span class="hint">Quick reply:</span>
+{{range .Replies}}<button type="button" class="quiet reply-play" data-reply="{{.Name}}" title="{{printf "%.1f" .Seconds}} s">{{.Name}}</button>{{end}}
+<span class="hint reply-msg" aria-live="polite"></span>
+</div>{{end}}
 </section>
 {{end}}
 
@@ -133,6 +138,7 @@
 <script src="{{base}}/assets/snapshot.js"></script>
 <script src="{{base}}/assets/live.js"></script>
 <script src="{{base}}/assets/talk.js"></script>
+{{if .Replies}}<script src="{{base}}/assets/sound.js"></script>{{end}}
 
 {{else}}
 {{template "camsettings-open" .Head}}
@@ -150,9 +156,39 @@
 {{with .Mask}}{{template "mask" dict "M" . "P" $}}{{end}}
 {{if .RulesRead}}{{if not .Rules}}<section><p class="hint">This camera has no smart rules (line crossing, zone intrusion and the like).</p></section>{{end}}{{range .Rules}}{{template "rules" dict "R" . "P" $}}{{end}}{{end}}
 {{if and (eq .Cat "audio") (index .ResolvedBlock "Speaker")}}{{template "sound" .}}{{end}}
+{{if and (eq .Cat "audio") .HasSoundControl}}{{template "soundfollow" .}}{{end}}
+{{if and (eq .Cat "audio") .HasSoundControl}}{{template "replies" .}}{{end}}
 {{with .TrackLimit}}{{template "tracklimit" dict "T" . "P" $}}{{end}}
 {{range .Schedules}}{{template "schedule" dict "S" . "P" $}}{{end}}
 
+{{if and (eq .Cat "image") (or .ISP.Have .ISP.Err)}}
+<section id="isp">
+<div class="sec-head"><h2>Exposure and color</h2><span class="sec-where">on camera</span></div>
+{{if .ISP.Err}}<p class="outcome-refused">{{.ISP.Err}}</p>{{end}}
+{{range .ISP.Controls}}
+<div class="setting">
+<p>{{.Label}}{{with .Help}}{{template "info" .}}{{end}}{{if and .Initial (ne .Initial .Value)}}<span class="changed" title="Changed from factory ({{.Initial}})"></span>{{end}}</p>
+<form class="control autosave" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/isp">
+<input type="hidden" name="key" value="{{.Key}}">
+{{if eq .Kind "toggle"}}
+<input type="hidden" name="value" value="{{.Value}}">
+<button type="button" class="switch" aria-pressed="{{if eq .Value "1"}}true{{else}}false{{end}}" aria-label="{{.Label}}"><span class="knob"></span></button>
+{{else if eq .Kind "choice"}}{{$cur := .Value}}
+<div class="segmented" role="radiogroup" aria-label="{{.Label}}" style="grid-template-columns:repeat({{len .Choices}},minmax(0,1fr))">
+{{range .Choices}}<label><input type="radio" name="value" value="{{.}}"{{if eq . $cur}} checked{{end}}><span>{{.}}</span></label>{{end}}
+</div>
+<noscript><button type="submit">set</button></noscript>
+{{else}}
+<span class="slider">
+<input type="range" class="slider-range" aria-label="{{.Label}} slider" min="{{.Min}}" max="{{.Max}}" step="1" value="{{.Value}}">
+<input type="number" class="slider-box" name="value" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}">
+</span>
+{{end}}
+</form>
+</div>
+{{end}}
+</section>
+{{end}}
 {{if eq .Cat "streams"}}
 {{if .Encoding.Have}}
 {{$enc := .Encoding}}
@@ -712,6 +748,27 @@ function netConfirm(f) {
 {{end}}
 {{if and (eq $group.Title "Lights") $.HasFloodlight}}
 {{if $.FloodlightErr}}<p class="outcome-refused">{{$.FloodlightErr}}</p>{{end}}
+{{if $.HasLightControl}}{{$lc := $.LightControl}}
+<div class="setting">
+<p><span class="tier tier-{{$group.Tier}}" title="{{$group.TierLabel}}"></span>Floodlight controlled by{{template "info" "Camera: its own detection lights it. Frigate: reostream lights it while Frigate sees what is set here, and the camera's own trigger is switched off. Switching moves both together."}}</p>
+<form class="control" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/floodlight/control" onsubmit="return confirm('{{$.FloodlightConfirm}}')">
+<div class="segmented" role="radiogroup" aria-label="Floodlight controlled by">
+<label><input type="radio" name="by" value="camera"{{if not $lc.Frigate}} checked{{end}}><span>camera</span></label>
+<label><input type="radio" name="by" value="frigate"{{if $lc.Frigate}} checked{{end}}><span>frigate</span></label>
+</div>
+<p class="hint">For Frigate:</p>
+<label>Frigate camera <input type="text" name="frigate_camera" value="{{$lc.FrigateCamera}}"></label>
+<label>Zones <input type="text" name="zones" value="{{$lc.Zones}}" placeholder="anywhere"></label>
+<label>Hold, seconds <input type="number" name="hold" min="0" max="3600" value="{{if $lc.Hold}}{{$lc.Hold}}{{end}}" placeholder="60"></label>
+<label>When <input type="text" name="hours" value="{{$lc.Hours}}" placeholder="any time" title="dark: while the camera's own sensor says night. Or a window such as 17:00-07:00."></label>
+<button type="submit">Save</button>
+</form>
+{{if $lc.Frigate}}<p class="hint">Now: Frigate lights it for {{$lc.Summary}}.</p>{{end}}
+</div>
+{{end}}
+{{if $.LightControl.Frigate}}
+<div class="setting"><p class="hint">The camera's own floodlight trigger is off while Frigate drives it. Home Assistant can still switch the light on and off.</p></div>
+{{else}}
 <div class="setting">
 {{if $.FloodlightBC}}<p><span class="tier tier-{{$group.Tier}}" title="{{$group.TierLabel}}"></span>Floodlight now{{template "info" "Turns the light on or off now. What it does by itself is set below."}}</p>
 {{if $.FloodlightMode}}<p class="hint">By itself: {{$.FloodlightMode}}.</p>{{end}}
@@ -723,6 +780,7 @@ function netConfirm(f) {
 </div>
 </form>
 </div>
+{{end}}
 {{end}}
 </div>
 {{if $prev}}{{with $.Group.Tile}}{{if .Playable}}
@@ -887,6 +945,73 @@ window.addEventListener("load", function () {
 <button type="button" class="linkish sound-test">Play on camera</button>
 </div>
 <p class="hint sound-msg" aria-live="polite"></p>
+</section>
+{{end}}
+
+{{define "soundfollow"}}{{$sc := .SoundControl}}
+<section>
+<div class="sec-head"><h2>Sound on detection</h2><span class="sec-where">reostream</span></div>
+<p class="hint">Camera: the camera's own siren on its own detection. Frigate: reostream plays the clip below through the speaker when Frigate sees a person where you choose, once per person, and turns the camera's own siren on detection off. Switching moves both together.</p>
+<div class="setting">
+<p>Sounded by{{template "info" "Camera: its own siren on its own detection. Frigate: the clip below, on Frigate's detections."}}</p>
+<form class="control" method="post" action="{{base}}/cameras/{{.Camera.Name}}/sound/control" onsubmit="return confirm('Change what sounds on detection?')">
+<div class="segmented" role="radiogroup" aria-label="Sound on detection by">
+<label><input type="radio" name="by" value="camera"{{if not $sc.Frigate}} checked{{end}}><span>camera</span></label>
+<label><input type="radio" name="by" value="frigate"{{if $sc.Frigate}} checked{{end}}><span>frigate</span></label>
+</div>
+<p class="hint">For Frigate:</p>
+<label>Frigate camera <input type="text" name="frigate_camera" value="{{$sc.FrigateCamera}}"></label>
+<label>Zones <input type="text" name="zones" value="{{$sc.Zones}}" placeholder="anywhere"></label>
+<label>At most once every, seconds <input type="number" name="cooldown" min="0" max="86400" value="{{if $sc.Cooldown}}{{$sc.Cooldown}}{{end}}" placeholder="60"></label>
+<label>When <input type="text" name="hours" value="{{$sc.Hours}}" placeholder="any time" title="dark: while the camera's own sensor says night. Or a window such as 17:00-07:00."></label>
+<button type="submit">Save</button>
+</form>
+</div>
+{{if $sc.Frigate}}<p class="hint">Now: plays the clip for {{$sc.Summary}}.</p>{{end}}
+</section>
+<section class="sound" data-camera="{{.Camera.Name}}" data-max="30" data-upload="clip" data-test="clip/test" data-confirm="Play the clip out loud on the camera?">
+<div class="sec-head"><h2>Clip</h2><span class="sec-where">reostream</span></div>
+<p class="hint">{{if $sc.ClipSeconds}}Saved: {{printf "%.1f" $sc.ClipSeconds}} seconds.{{else}}None saved yet.{{end}} Any audio file, up to 30 seconds (longer files are cut). Kept by reostream and played over talk, so it can be longer than the siren's 5 seconds.</p>
+<div class="zone-actions">
+<input type="file" class="sound-file" accept="audio/*" aria-label="Clip file">
+<button type="button" class="sound-upload" disabled>Upload</button>
+<button type="button" class="linkish sound-test">Play on camera</button>
+</div>
+<p class="hint sound-msg" aria-live="polite"></p>
+</section>
+{{end}}
+
+{{define "replies"}}
+<section class="sound" data-camera="{{.Camera.Name}}" data-max="30" data-upload="replies" data-named="1" data-test="" data-confirm="">
+<div class="sec-head"><h2>Quick replies</h2><span class="sec-where">reostream</span></div>
+<p class="hint">Named clips, each a button beside Talk on the Live tab, played through the speaker at a press. Up to 30 seconds each. Kept by reostream; nothing is stored on the camera.</p>
+{{range .Replies}}
+<div class="setting">
+<p>{{.Name}} <span class="hint">{{printf "%.1f" .Seconds}} s</span></p>
+<div class="control">
+<span class="replies" data-camera="{{$.Camera.Name}}"><button type="button" class="linkish reply-play" data-reply="{{.Name}}">Play on camera</button> <span class="hint reply-msg"></span></span>
+<form method="post" action="{{base}}/cameras/{{$.Camera.Name}}/replies/delete" onsubmit="return confirm('Delete this reply?')" style="display:inline"><input type="hidden" name="reply" value="{{.Name}}"><button type="submit" class="linkish">Delete</button></form>
+</div>
+</div>
+{{end}}
+<div class="zone-actions">
+<input type="text" class="sound-name" placeholder="Name, e.g. Be right there" aria-label="Reply name" maxlength="40">
+<input type="file" class="sound-file" accept="audio/*" aria-label="Reply file">
+<button type="button" class="sound-upload" disabled>Add</button>
+</div>
+<p class="hint sound-msg" aria-live="polite"></p>
+</section>
+<section>
+<div class="sec-head"><h2>Doorbell auto reply</h2><span class="sec-where">reostream</span></div>
+<p class="hint">When the doorbell button is pressed and nobody talks back within the wait, reostream plays this reply. Off until you choose one.</p>
+<form class="setting" method="post" action="{{base}}/cameras/{{.Camera.Name}}/autoreply">
+<p>Reply</p>
+<div class="control">
+<select name="reply"><option value="">off</option>{{range .Replies}}<option value="{{.Name}}"{{if eq .Name $.ReplyOnPress}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+<label>after <input type="number" name="wait" min="0" max="120" value="{{.ReplyWait}}" style="width:5rem"> s</label>
+<button type="submit" class="quiet">Save</button>
+</div>
+</form>
 </section>
 {{end}}
 

@@ -167,6 +167,18 @@ type cameraPage struct {
 	// FloodlightMode, what it does by itself, shown beside them.
 	FloodlightBC   bool
 	FloodlightMode string
+	// LightControl is who drives the light, camera or Frigate, with the
+	// rule's fields; HasLightControl offers the switch (lightcontrol.go).
+	LightControl    lightControlView
+	HasLightControl bool
+	// SoundControl is the Audio page's sound on detection (soundcontrol.go).
+	SoundControl    soundControlView
+	HasSoundControl bool
+	// Replies are the camera's quick replies (replies.go); ReplyOnPress and
+	// ReplyWait its doorbell auto reply, from the config.
+	Replies      []replyInfo
+	ReplyOnPress string
+	ReplyWait    int
 	// HasSiren is the Support block's audioAlarm: the Live tab offers the
 	// siren button.
 	HasSiren bool
@@ -189,6 +201,8 @@ type cameraPage struct {
 	// the camera refuses by being refused; GetEnc answers that properly,
 	// per resolution. See encoding.go.
 	Encoding encodingPage
+	// ISP is the image page's exposure and color (isp.go).
+	ISP ispPage
 
 	// Siren is the camera's own noise: speaker volume, and whether it makes
 	// a sound when it sees something. Read on the same CGI session. Two
@@ -410,6 +424,7 @@ func (s *Server) serveCamera(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Head = s.camHeadFor(r.Context(), cam, "live", "")
 	page.CopyURLs = s.copyURLsFor(r, cam)
+	page.Replies = s.replies(cam.Name)
 	// A battery camera is not woken for its page being opened (see
 	// identForView): its support block is the one read last, and the
 	// floodlight and presets are not read unless asked for (?presets=1,
@@ -632,7 +647,7 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The CGI-side controls, each only on the category that shows it.
-	needCGI := map[string]bool{"streams": true, "view": true, "stitch": true, "lights": true, "audio": true}[cat]
+	needCGI := map[string]bool{"image": true, "streams": true, "view": true, "stitch": true, "lights": true, "audio": true}[cat]
 	// opened is the lights page's web API session, when it has one, for
 	// the block below to use rather than log in twice.
 	var opened *cgi.Client
@@ -706,9 +721,22 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 					} else {
 						page.FloodlightCurrent = floodlightState(mode, state)
 					}
+					page.LightControl, page.HasLightControl = s.lightControlFor(cam.Name)
 				}
+			case "image":
+				page.ISP = readISPPage(ctx, c, cam.Channel)
 			case "audio":
 				page.Siren = readSiren(ctx, c, cam.Channel)
+				// Only where there is a speaker to play the clip through.
+				if page.Siren.Have {
+					page.SoundControl, page.HasSoundControl = s.soundControlFor(cam.Name)
+					page.Replies = s.replies(cam.Name)
+					if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil {
+						if raw, ok := cameraNamed(cfg, cam.Name); ok {
+							page.ReplyOnPress, page.ReplyWait = raw.ReplyOnPress, raw.ReplyWait
+						}
+					}
+				}
 				if enc, err := readEncoding(ctx, c, cam.Channel); err == nil {
 					page.Encoding = enc
 				}

@@ -81,7 +81,7 @@ func WatchRecorder(ctx context.Context, cams map[int]string, dial func(context.C
 					light(name, f.On())
 				}
 			}
-		})
+		}, nil)
 		for _, c := range r.reset(time.Now()) {
 			fn(c)
 		}

@@ -86,6 +86,7 @@ func (s *Session) Share(camera string) {
 	s.mu.Lock()
 	s.camera = camera
 	s.mu.Unlock()
+	MarkOpened(camera)
 	hold := muteHold
 	go func() {
 		rec := startCapture(camera)
@@ -99,4 +100,31 @@ func (s *Session) Share(camera string) {
 			}
 		}
 	}()
+}
+
+// opened is when a talk session to each camera was last shared: someone
+// answering through it, from the page, RTSP or the Home app.
+var opened struct {
+	sync.Mutex
+	at map[string]time.Time
+}
+
+// MarkOpened records someone starting to talk through camera now. Share
+// calls it; so may a talker that does not share.
+func MarkOpened(camera string) {
+	opened.Lock()
+	defer opened.Unlock()
+	if opened.at == nil {
+		opened.at = map[string]time.Time{}
+	}
+	opened.at[camera] = time.Now()
+}
+
+// LastOpened is when someone last started talking through camera, zero if
+// never since reostream started. A doorbell's auto reply asks it whether
+// the press was answered.
+func LastOpened(camera string) time.Time {
+	opened.Lock()
+	defer opened.Unlock()
+	return opened.at[camera]
 }

@@ -103,20 +103,40 @@ func diff(camera string, now time.Time, a, b State) []Change {
 // calls fn for every change. A lost connection ends whatever was on, so a
 // listener is never left believing motion continues.
 func Watch(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), fn func(Change)) {
-	WatchLight(ctx, camera, dial, fn, nil)
+	WatchWith(ctx, camera, dial, fn, Hooks{})
 }
 
-// WatchLight is Watch that also calls light with the floodlight's state
-// from each floodlight report (291) the camera pushes on the same session:
-// one after login, and one each time the light goes on or off, by command,
-// motion, schedule or the Reolink app. That is the light now, which the
-// page and Home Assistant otherwise only knew as of their last look.
+// Hooks are the other things a camera pushes on its alarm session.
+type Hooks struct {
+	// Light is called with the floodlight's state from each floodlight
+	// report (291): one after login, and one each time the light goes on
+	// or off, by command, motion, schedule or the Reolink app. That is the
+	// light now, which the page and Home Assistant otherwise only knew as
+	// of their last look.
+	Light func(camera string, on bool)
+	// DayNight is called with the camera's own day and night mode: night
+	// as its light sensor switches to it, and at each connection the mode
+	// it is in, day when it says nothing within dayNightQuiet.
+	DayNight func(camera string, night bool)
+}
+
+// dayNightQuiet is how long a new session waits for the camera to say it is
+// at night before taking its silence as day. Cameras at night said so within
+// a second; this leaves room for a slow one.
+const dayNightQuiet = 3 * time.Second
+
+// WatchLight is Watch with Hooks.Light.
 func WatchLight(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), fn func(Change), light func(camera string, on bool)) {
+	WatchWith(ctx, camera, dial, fn, Hooks{Light: light})
+}
+
+// WatchWith is Watch that also reports what h asks for.
+func WatchWith(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), fn func(Change), h Hooks) {
 	var cur State
 	backoff := 2 * time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		err := follow(ctx, camera, dial, &cur, fn, light)
+		err := follow(ctx, camera, dial, &cur, fn, h)
 		for _, c := range diff(camera, time.Now(), cur, State{}) {
 			fn(c)
 		}
@@ -139,7 +159,7 @@ func WatchLight(ctx context.Context, camera string, dial func(context.Context) (
 	}
 }
 
-func follow(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), cur *State, fn func(Change), light func(string, bool)) error {
+func follow(ctx context.Context, camera string, dial func(context.Context) (*baichuan.Conn, error), cur *State, fn func(Change), h Hooks) error {
 	return listen(ctx, dial, func(conn *baichuan.Conn, events []baichuan.AlarmEvent) {
 		// A connection opened for one channel of an NVR or Home Hub
 		// still hears every channel's events; keep this camera's. A
@@ -160,20 +180,41 @@ func follow(ctx context.Context, camera string, dial func(context.Context) (*bai
 		}
 		*cur = next
 	}, func(conn *baichuan.Conn, list []baichuan.FloodlightStatus) {
-		if light == nil {
+		if h.Light == nil {
 			return
 		}
 		for _, f := range list {
 			if f.Channel == conn.Channel() {
-				light(camera, f.On())
+				h.Light(camera, f.On())
 			}
 		}
-	})
+	}, dayNightFor(camera, h.DayNight))
+}
+
+// dayNightFor hands a camera's own day and night pushes, and the silence
+// that means day, to fn; nil when fn is.
+func dayNightFor(camera string, fn func(string, bool)) func(*baichuan.Conn, []baichuan.DayNight, bool) {
+	if fn == nil {
+		return nil
+	}
+	return func(conn *baichuan.Conn, list []baichuan.DayNight, quiet bool) {
+		if quiet {
+			fn(camera, false)
+			return
+		}
+		for _, d := range list {
+			if d.Channel == conn.Channel() {
+				fn(camera, d.Night)
+			}
+		}
+	}
 }
 
 // listen holds one alarm session until it fails or ctx ends, handing each
-// alarm push and floodlight report to the callbacks.
-func listen(ctx context.Context, dial func(context.Context) (*baichuan.Conn, error), onEvents func(*baichuan.Conn, []baichuan.AlarmEvent), onLight func(*baichuan.Conn, []baichuan.FloodlightStatus)) error {
+// alarm push and floodlight report to the callbacks. onDayNight, when not
+// nil, gets the camera's day and night pushes, and quiet once if none came
+// within dayNightQuiet of the session starting.
+func listen(ctx context.Context, dial func(context.Context) (*baichuan.Conn, error), onEvents func(*baichuan.Conn, []baichuan.AlarmEvent), onLight func(*baichuan.Conn, []baichuan.FloodlightStatus), onDayNight func(conn *baichuan.Conn, list []baichuan.DayNight, quiet bool)) error {
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	conn, err := dial(dctx)
 	cancel()
@@ -189,10 +230,19 @@ func listen(ctx context.Context, dial func(context.Context) (*baichuan.Conn, err
 	}
 	beat := time.NewTicker(5 * time.Second)
 	defer beat.Stop()
+	var quiet <-chan time.Time
+	if onDayNight != nil {
+		t := time.NewTimer(dayNightQuiet)
+		defer t.Stop()
+		quiet = t.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-quiet:
+			quiet = nil
+			onDayNight(conn, nil, true)
 		case <-beat.C:
 			if err := conn.HeartBeat(); err != nil {
 				return err
@@ -210,7 +260,17 @@ func listen(ctx context.Context, dial func(context.Context) (*baichuan.Conn, err
 			if !baichuan.IsAlarmEvent(m) {
 				continue
 			}
-			if events, err := baichuan.ParseAlarmEvents(m.XML); err == nil {
+			// A day and night switch comes on 33 as well. Read as an alarm
+			// it holds no events, which is "nothing seen" and would end
+			// any motion in progress as the light fell.
+			if list, ok := baichuan.ParseDayNight(m.XML); ok {
+				if onDayNight != nil {
+					quiet = nil
+					onDayNight(conn, list, false)
+				}
+				continue
+			}
+			if events, err := baichuan.ParseAlarmEvents(m.XML); err == nil && len(events) > 0 {
 				onEvents(conn, events)
 			}
 		}

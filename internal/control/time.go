@@ -332,6 +332,9 @@ type timePage struct {
 	TimeZone    int
 	TimeZoneErr string
 
+	// DST is the camera's daylight saving rule (dst.go).
+	DST dstView
+
 	// ClockDrift is how far the camera's clock is from this machine's,
 	// for a person ("in sync", "2 min 10 s fast"); DailySync the fleet's
 	// daily sync time ("" off) and LastDailySync how its last run went.
@@ -414,6 +417,12 @@ func (s *Server) readTimePage(ctx context.Context, cam Camera) timePage {
 	dailySync.mu.Lock()
 	page.LastDailySync = dailySync.summary
 	dailySync.mu.Unlock()
+
+	if v, _, inEffect, readErr := readDST(ctx, c); readErr != nil {
+		page.DST.Err = fmt.Sprintf("could not read daylight saving: %v", readErr)
+	} else {
+		page.DST = dstViewOf(v, inEffect)
+	}
 
 	if tz, readErr := readTimeZone(ctx, c); readErr != nil {
 		page.TimeZoneErr = fmt.Sprintf("could not read the timezone: %v", readErr)

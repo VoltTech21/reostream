@@ -644,6 +644,111 @@ GitHub's latest release four times a day, the only call reostream makes to the i
 `update_check = false` under `[events]` (or unticking **Show new reostream versions in Home
 Assistant**) stops that; the entity then shows only the installed version.
 
+### A floodlight lit by Frigate (`light_follows`)
+
+A camera's own detection lights its floodlight for whatever it thinks it saw, which on a
+parking lot can be every car on the road. With `light_follows`, Frigate decides instead:
+reostream listens to Frigate's events on the same broker and lights the camera's light
+while a matching object is in view, then puts it out a while after the last one leaves.
+
+```toml
+[[camera]]
+name = "pano"
+# ...
+light_follows = "yard"         # the Frigate camera whose detections light it
+light_zones = ["driveway", "porch"]  # only in these Frigate zones; leave out for anywhere
+# light_labels = ["person"]            # the default
+# light_hold = 60                      # seconds after the last one leaves; the default
+light_hours = "dark"                   # or "17:00-07:00"; leave out for any time
+```
+
+It needs `mqtt` under `[events]`, and Frigate publishing to that broker. If Frigate's
+`topic_prefix` is not `frigate`, set `frigate_prefix` under `[events]` to match.
+
+The camera's page has a switch for this under Lights, **Floodlight controlled by**: camera
+or Frigate, with the Frigate camera, zones, hold and hours. It writes these lines and sets
+the camera's own trigger together: off for Frigate, on motion for the camera, so the two
+never both drive it. Handing it back to the camera keeps the lines with
+`light_control = "camera"`, ready to switch back. Editing the file by hand instead, set the
+camera's own light to off on its page, or both will drive it. An object Frigate
+calls stationary (a parked car) does not keep the light on, and reostream only puts out a
+light it lit, so one switched on from the page or Home Assistant stays on.
+
+`light_hours = "dark"` lights it only while the camera's own light sensor has it in night
+mode, the moment it switches to black and white and its infrared comes on, the way the
+camera's own trigger works. The camera says so on the connection reostream already holds
+for its alerts, and the log shows each switch ("pano: the camera says night"). Leave the
+camera's day and night setting on Auto. Once lit, the light stays on until the person has
+gone, even if the camera calls its lit picture day.
+
+A time window such as `"17:00-07:00"` is on reostream's own clock. In Docker that is UTC
+unless the container has `TZ` set, for example `-e TZ=America/Chicago`.
+
+### A sound played on Frigate's detections (`sound_follows`)
+
+A camera with a speaker can play a clip of your own when Frigate sees someone, instead of
+its siren on its own detection. reostream plays the clip over two-way talk, so it is not held
+to the siren's 5 seconds or to the one sound the camera stores.
+
+On the camera's Audio page, upload the clip under **Clip** (any audio file, up to 30
+seconds) and try it with **Play on camera**. Then under **Sound on detection** choose
+Frigate, with the Frigate camera, zones and hours; that writes these lines and turns the
+camera's own siren on detection off:
+
+```toml
+[[camera]]
+name = "pano"
+# ...
+sound_follows = "yard"  # the Frigate camera whose detections play it
+sound_zones = ["driveway"]   # leave out for anywhere
+# sound_labels = ["person"]     # the default
+# sound_cooldown = 60           # least seconds between two plays; the default
+sound_hours = "dark"            # or "17:00-07:00"; leave out for any time
+```
+
+It plays once for each person Frigate tracks, not again while they stay, and no sooner than
+the cooldown after the last play. It is not played over someone talking through the
+camera. The clip is kept beside the config, in `sounds/<camera>.pcm`. Choosing Camera again
+hands it back to the camera's siren and keeps the lines with `sound_control = "camera"`.
+
+### Quick replies and the doorbell's auto reply
+
+On a camera with a speaker, the Audio page keeps **Quick replies**: named clips of up to 30
+seconds ("Be right there", "Leave it at the door"). Each one is a button beside Talk on the
+Live tab, played through the speaker at a press. They are kept by reostream, beside the
+config in `sounds/<camera>/replies/`, so a camera's own storage is not involved.
+
+**Doorbell auto reply** plays one of them when the doorbell button is pressed and nobody
+talks back within the wait: from the page, the RTSP back channel or the Home app all count
+as answering. It is off until a reply is chosen, and sets these lines:
+
+```toml
+[[camera]]
+name = "doorbell"
+# ...
+reply_on_press = "Be right there"
+reply_wait = 10   # seconds; 0 plays it at once
+```
+
+### Webhooks
+
+Under Settings > Events, **Webhooks** takes one URL per line. Every camera event is POSTed to
+each as JSON, the same body as the MQTT `event` topic:
+
+```json
+{"camera": "front_door", "kind": "person", "on": true, "time": "2026-12-08T18:02:03-06:00"}
+```
+
+Only starts are sent unless **Also send when each one ends** is ticked, and **Only these
+kinds** narrows it (person, vehicle, animal, visitor, motion). In the file:
+
+```toml
+[events]
+webhooks = ["http://192.168.1.10:5678/webhook/cameras"]
+webhook_kinds = ["person", "visitor"]
+# webhook_ends = true
+```
+
 ## Frigate PTZ and autotracking (ONVIF)
 
 reostream can answer Frigate's PTZ requests itself and pass them to the camera over the

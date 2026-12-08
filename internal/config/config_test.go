@@ -535,3 +535,56 @@ func TestMotionWake(t *testing.T) {
 		t.Fatalf("Validate = %v, want a motion_wake refusal", err)
 	}
 }
+
+func TestLightFollowsValidation(t *testing.T) {
+	const mq = "[events]\nmqtt = \"127.0.0.1:1883\"\n\n"
+	cam := "[[camera]]\nname = \"pano\"\naddress = \"192.0.2.12\"\npassword = \"pw\"\nstreams = [\"main\"]\n"
+	for _, c := range []struct {
+		name, text, want string
+	}{
+		{"ok", mq + cam + "light_follows = \"yard\"\nlight_zones = [\"porch\"]\nlight_hold = 90\nlight_hours = \"17:00-07:00\"\n", ""},
+		{"no broker", cam + "light_follows = \"yard\"\n", "needs an [events] section"},
+		{"orphan field", mq + cam + "light_zones = [\"porch\"]\n", "need light_follows"},
+		{"hold", mq + cam + "light_follows = \"p\"\nlight_hold = 4000\n", "light_hold"},
+		{"dark", mq + cam + "light_follows = \"yard\"\nlight_hours = \"dark\"\n", ""},
+		{"paused", mq + cam + "light_follows = \"yard\"\nlight_control = \"camera\"\n", ""},
+		{"paused without broker", cam + "light_follows = \"yard\"\nlight_control = \"camera\"\n", ""},
+		{"control word", mq + cam + "light_follows = \"p\"\nlight_control = \"reolink\"\n", "light_control"},
+		{"frigate without rule", mq + cam + "light_control = \"frigate\"\n", "needs light_follows"},
+		{"sound ok", mq + cam + "sound_follows = \"yard\"\nsound_hours = \"dark\"\nsound_cooldown = 90\n", ""},
+		{"sound no broker", cam + "sound_follows = \"yard\"\n", "needs an [events] section"},
+		{"sound orphan", mq + cam + "sound_zones = [\"porch\"]\n", "need sound_follows"},
+		{"sound cooldown", mq + cam + "sound_follows = \"p\"\nsound_cooldown = -1\n", "sound_cooldown"},
+		{"sound hours", mq + cam + "sound_follows = \"p\"\nsound_hours = \"dusk\"\n", "sound_hours"},
+		{"hours shape", mq + cam + "light_follows = \"p\"\nlight_hours = \"dusk-dawn\"\n", "light_hours"},
+		{"hours range", mq + cam + "light_follows = \"p\"\nlight_hours = \"25:00-07:00\"\n", "light_hours"},
+		{"hours empty span", mq + cam + "light_follows = \"p\"\nlight_hours = \"07:00-07:00\"\n", "same time"},
+		{"battery", mq + cam + "uid = \"95270000ABCDEFGH\"\nlight_follows = \"p\"\n", "wired camera"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "c.toml")
+			if err := os.WriteFile(p, []byte(c.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(p)
+			switch {
+			case c.want == "" && err != nil:
+				t.Fatalf("refused: %v", err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+				t.Fatalf("err = %v, want it to mention %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestParseHours(t *testing.T) {
+	from, to, err := ParseHours("17:00 - 07:30")
+	if err != nil || from != 17*60 || to != 7*60+30 {
+		t.Fatalf("got %d %d %v", from, to, err)
+	}
+	for _, bad := range []string{"", "17:00", "7-8", "17:60-01:00", "aa:bb-cc:dd"} {
+		if _, _, err := ParseHours(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

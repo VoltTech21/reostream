@@ -63,6 +63,32 @@
 </div>
 </form>
 
+{{if .DST.Err}}<p class="outcome-refused">{{.DST.Err}}</p>{{end}}
+{{if .DST.Have}}{{$d := .DST}}
+<form class="setting" method="post" action="{{base}}/cameras/{{.Camera.Name}}/time/dst" data-nav>
+<p><span class="tier tier-instant"></span>Daylight saving{{template "info" "When the camera moves its clock forward and back. Saved only when you press Save."}}{{if $d.InEffect}} <span class="hint">in effect now</span>{{end}}</p>
+<div class="control" style="flex-wrap:wrap;gap:.4rem">
+<label><input type="checkbox" name="enable" value="1"{{if $d.Enabled}} checked{{end}}> on</label>
+<label>by <select name="offset">{{range (split "1 2")}}<option value="{{.}}"{{if eq . (printf "%d" (index $d.V "offset"))}} selected{{end}}>{{.}} hour</option>{{end}}</select></label>
+<span>starts the</span>
+<select name="startWeek" aria-label="Start week">{{range $d.Weeks}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startWeek")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<select name="startWeekday" aria-label="Start weekday">{{range $d.Weekdays}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startWeekday")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>of</span>
+<select name="startMon" aria-label="Start month">{{range $d.Months}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startMon")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>at</span>
+<select name="startHour" aria-label="Start hour">{{range $d.Hours}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startHour")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>ends the</span>
+<select name="endWeek" aria-label="End week">{{range $d.Weeks}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endWeek")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<select name="endWeekday" aria-label="End weekday">{{range $d.Weekdays}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endWeekday")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>of</span>
+<select name="endMon" aria-label="End month">{{range $d.Months}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endMon")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>at</span>
+<select name="endHour" aria-label="End hour">{{range $d.Hours}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endHour")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<button type="submit" class="quiet">Save</button>
+</div>
+</form>
+{{end}}
+
 <form class="setting autosave" method="post" action="{{base}}/cameras/{{.Camera.Name}}/timezone" onsubmit="return !this.every.checked || confirm('Set this time zone on every camera?')">
 <p><span class="tier tier-instant"></span>Time zone{{template "info" "The camera adds daylight saving itself."}}</p>
 <div class="control tz">

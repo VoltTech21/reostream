@@ -181,7 +181,11 @@ type Server struct {
 
 	// lights is each floodlight's state now (livelight.go).
 	lights lightBook
-	opts   Options
+	// nights is each camera's own day and night mode, as it pushes it.
+	nights nightBook
+	// clips keeps one sound_follows clip at a time on each camera.
+	clips clipPlayer
+	opts  Options
 
 	// relay is this server's alert relay (events.go). One per server, not
 	// per process: a relay left on by one server dialed the next one's
@@ -581,6 +585,16 @@ var routePatterns = []string{
 	"GET /cameras/{name}/snapshot.jpg",
 	"POST /cameras/{name}/floodlight",
 	"GET /cameras/{name}/floodlight/now",
+	"POST /cameras/{name}/floodlight/control",
+	"POST /cameras/{name}/clip",
+	"POST /cameras/{name}/clip/test",
+	"POST /cameras/{name}/sound/control",
+	"POST /cameras/{name}/isp",
+	"POST /cameras/{name}/time/dst",
+	"POST /cameras/{name}/replies",
+	"POST /cameras/{name}/replies/play",
+	"POST /cameras/{name}/replies/delete",
+	"POST /cameras/{name}/autoreply",
 	"POST /cameras/{name}/fisheye",
 	"GET /cameras/{name}/view",
 	"POST /cameras/{name}/stitch",
@@ -721,6 +735,16 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /cameras/{name}/snapshot.jpg", s.wrap(http.HandlerFunc(s.serveSnapshot)))
 	mux.Handle("POST /cameras/{name}/floodlight", s.wrap(http.HandlerFunc(s.serveApplyFloodlight)))
 	mux.Handle("GET /cameras/{name}/floodlight/now", s.wrap(http.HandlerFunc(s.serveFloodlightNow)))
+	mux.Handle("POST /cameras/{name}/floodlight/control", s.wrap(http.HandlerFunc(s.serveLightControl)))
+	mux.Handle("POST /cameras/{name}/clip", s.wrap(http.HandlerFunc(s.serveClip)))
+	mux.Handle("POST /cameras/{name}/clip/test", s.wrap(http.HandlerFunc(s.serveClipTest)))
+	mux.Handle("POST /cameras/{name}/sound/control", s.wrap(http.HandlerFunc(s.serveSoundControl)))
+	mux.Handle("POST /cameras/{name}/isp", s.wrap(http.HandlerFunc(s.serveApplyISP)))
+	mux.Handle("POST /cameras/{name}/time/dst", s.wrap(http.HandlerFunc(s.serveApplyDST)))
+	mux.Handle("POST /cameras/{name}/replies", s.wrap(http.HandlerFunc(s.serveReplyUpload)))
+	mux.Handle("POST /cameras/{name}/replies/play", s.wrap(http.HandlerFunc(s.serveReplyPlay)))
+	mux.Handle("POST /cameras/{name}/replies/delete", s.wrap(http.HandlerFunc(s.serveReplyDelete)))
+	mux.Handle("POST /cameras/{name}/autoreply", s.wrap(http.HandlerFunc(s.serveAutoReply)))
 	mux.Handle("POST /cameras/{name}/fisheye", s.wrap(http.HandlerFunc(s.serveApplyFisheye)))
 	mux.Handle("GET /cameras/{name}/view", s.wrap(http.HandlerFunc(s.serveFisheyeView)))
 	mux.Handle("POST /cameras/{name}/stitch", s.wrap(http.HandlerFunc(s.serveApplyStitch)))

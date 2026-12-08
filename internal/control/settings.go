@@ -389,6 +389,9 @@ func curatedGroups() []Group {
 				{Label: "Brightness", XPath: "VideoInput/bright", Kind: "number", Min: 0, Max: 255, Slug: "image-brightness"},
 				{Label: "Contrast", XPath: "VideoInput/contrast", Kind: "number", Min: 0, Max: 255, Slug: "image-contrast"},
 				{Label: "Saturation", XPath: "VideoInput/saturation", Kind: "number", Min: 0, Max: 255, Slug: "image-saturation"},
+				// In the same isp document on every camera here, and in the
+				// 78 push (VideoInput) a camera sends at login.
+				{Label: "Hue", XPath: "VideoInput/hue", Kind: "number", Min: 0, Max: 255, Slug: "image-hue"},
 				{Label: "Day and night mode", XPath: "InputAdvanceCfg/DayNight/mode", Kind: "choice", Slug: "image-daynight", Help: "Auto switches to black and white with infrared when it gets dark.",
 					Choices: []Choice{{"auto", "Auto"}, {"color", "Color"}, {"blackAndWhite", "Black & white"}}},
 				// The picture's orientation, for a camera mounted upside down

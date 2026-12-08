@@ -15,6 +15,12 @@
 <label class="every"><input type="checkbox" name="update_check" value="1"{{if .Events.ChecksForUpdates}} checked{{end}}> Show new reostream versions in Home Assistant{{template "info" "Shows new releases under Settings > Updates. Checks GitHub four times a day, reostream's only internet call."}}</label>
 <label class="field"><span class="label">Frigate{{template "info" "An object the camera sees becomes a Frigate event, with its recording, on the camera of the same name."}}</span><input type="text" name="frigate" value="{{.Events.Frigate}}" placeholder="http://192.168.1.10:5000"></label>
 <label class="every"><input type="checkbox" name="frigate_motion" value="1"{{if .Events.FrigateMotion}} checked{{end}}> Also send plain motion to Frigate</label>
+<label class="field"><span class="label">Webhooks{{template "info" "One URL per line. Each event is POSTed as JSON: {\"camera\", \"kind\", \"on\", \"time\"}, the same as the MQTT event topic."}}</span><textarea name="webhooks" rows="2" placeholder="http://192.168.1.10:5678/webhook/cameras">{{range .Events.Webhooks}}{{.}}
+{{end}}</textarea></label>
+<div class="events-row">
+<label class="field"><span class="label">Only these kinds</span><input type="text" name="webhook_kinds" value="{{range $i, $k := .Events.WebhookKinds}}{{if $i}}, {{end}}{{$k}}{{end}}" placeholder="every kind (person, vehicle, visitor, ...)"></label>
+</div>
+<label class="every"><input type="checkbox" name="webhook_ends" value="1"{{if .Events.WebhookEnds}} checked{{end}}> Also send when each one ends</label>
 <div class="buttonrow"><button type="submit">Save</button></div>
 </form>
 </section>
