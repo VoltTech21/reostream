@@ -86,7 +86,7 @@ func (s *Server) serveAddFound(w http.ResponseWriter, r *http.Request) {
 				out.Failed = append(out.Failed, addFoundFailure{Address: addr, Reason: err.Error()})
 				continue
 			}
-			if err := s.addOneFound(addr, name, user, pass, nil, uid, ""); err != nil {
+			if err := s.addOneFound(addr, name, user, pass, nil, uid, "", false); err != nil {
 				out.Failed = append(out.Failed, addFoundFailure{Address: addr, Reason: err.Error()})
 				continue
 			}
@@ -102,7 +102,7 @@ func (s *Server) serveAddFound(w http.ResponseWriter, r *http.Request) {
 			})
 			continue
 		}
-		if err := s.addOneFound(addr, name, user, pass, streams, "", channel); err != nil {
+		if err := s.addOneFound(addr, name, user, pass, streams, "", channel, r.FormValue("one_connection."+key) == "1"); err != nil {
 			out.Failed = append(out.Failed, addFoundFailure{Address: addr, Reason: err.Error()})
 			continue
 		}
@@ -133,7 +133,7 @@ func (s *Server) serveAddFound(w http.ResponseWriter, r *http.Request) {
 // therefore a sequence of individual writes rather than one atomic batch,
 // which is also what makes a single bad camera fail on its own instead of
 // discarding the rest of the selection.
-func (s *Server) addOneFound(addr, name, user, pass string, streams []string, uid, channel string) error {
+func (s *Server) addOneFound(addr, name, user, pass string, streams []string, uid, channel string, oneConn bool) error {
 	text, err := loadRawConfig(s.opts.ConfigPath)
 	if err != nil {
 		return err
@@ -154,6 +154,11 @@ func (s *Server) addOneFound(addr, name, user, pass string, streams []string, ui
 		"streams":  streams,
 		"uid":      {uid},
 		"channel":  {channel},
+	}
+	// A camera the probe found allows one connection (#44) runs all its
+	// streams over it, as the add-one form does.
+	if oneConn {
+		form["one_connection"] = []string{"1"}
 	}
 	if err := applyCameraForm(cfg, form); err != nil {
 		return err

@@ -428,6 +428,10 @@ func cameraBlockText(cam config.Camera) string {
 	if cam.SoundControl != "" {
 		fmt.Fprintf(&b, "sound_control = %q\n", cam.SoundControl)
 	}
+	writeList("also_mark", cam.AlsoMark)
+	if cam.MarkBy != "" {
+		fmt.Fprintf(&b, "mark_by = %q\n", cam.MarkBy)
+	}
 	if cam.ReplyOnPress != "" {
 		fmt.Fprintf(&b, "reply_on_press = %q\n", cam.ReplyOnPress)
 	}

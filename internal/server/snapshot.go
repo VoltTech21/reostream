@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/VoltTech21/reostream/internal/baichuan"
@@ -85,9 +86,18 @@ func (s *Server) serveStill(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	at := h.KeyframeAt()
 	codec, es := h.Keyframe()
 	if es == nil {
 		http.Error(w, "no picture yet", http.StatusNotFound)
+		return
+	}
+	// The page asks again every couple of seconds; a keyframe it already
+	// has is answered with 304 and nothing to decode.
+	etag := `"` + strconv.FormatInt(at.UnixNano(), 36) + `"`
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	mux, err := ts.NewMuxer(codec)

@@ -131,7 +131,9 @@ func TestSoundControlWritesTheRule(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	resp := postForm(t, flashBrowser(t), ts.URL+"/cameras/pano/sound/control", url.Values{
-		"by": {"frigate"}, "frigate_camera": {"yard"}, "zones": {"driveway"}, "cooldown": {"120"}, "hours": {"dark"}})
+		"by": {"frigate"}, "frigate_camera": {"yard"}, "cooldown": {"120"}, "when": {"dark"},
+		// The checkbox form: only the chosen camera's boxes count.
+		"picker": {"1"}, "zones.yard": {"driveway"}, "zones.fisheye": {"back_door"}, "labels.fisheye": {"car"}})
 	banner := takenFlash(t, s, resp)
 	// No camera answers here, so the siren half is reported, not hidden.
 	if !strings.Contains(banner.Message, "saved clip") || !strings.Contains(banner.Message, "not confirmed") {

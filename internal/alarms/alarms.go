@@ -235,6 +235,11 @@ func listen(ctx context.Context, dial func(context.Context) (*baichuan.Conn, err
 		t := time.NewTimer(dayNightQuiet)
 		defer t.Stop()
 		quiet = t.C
+		// Asked rather than waited for: most cameras never push their mode,
+		// and silence read as day was wrong all night on those. The reply
+		// comes back through Messages below; silence stays the answer only
+		// for a camera that does not answer 296.
+		conn.GetConfig(baichuan.MsgIDThresholdGet)
 	}
 	for {
 		select {
@@ -254,6 +259,13 @@ func listen(ctx context.Context, dial func(context.Context) (*baichuan.Conn, err
 			if m.Header.MsgID == baichuan.MsgIDFloodlightReport {
 				if list, err := baichuan.ParseFloodlightReport(m.XML); err == nil {
 					onLight(conn, list)
+				}
+				continue
+			}
+			if m.Header.MsgID == baichuan.MsgIDThresholdGet {
+				if night, ok := baichuan.ParseDayNightStat(m.XML); ok && onDayNight != nil && m.Header.Status() == 200 {
+					quiet = nil
+					onDayNight(conn, []baichuan.DayNight{{Channel: conn.Channel(), Night: night}}, false)
 				}
 				continue
 			}

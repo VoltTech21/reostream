@@ -20,32 +20,55 @@
       form.table.value = table.join('');
       save.disabled = !dirty;
     }
+    // Wide: a row per day and a column per hour, so the week fills a wide
+    // section instead of a 470 px strip 24 rows tall. Narrow (a phone):
+    // hours down, days across, as before. The slot numbers are the same
+    // either way; only where each cell sits changes.
+    var WIDE_PX = 640;
+    var wide = null;
+    // The form, not the grid: the narrow grid is capped at 32rem itself.
+    function isWide() { return grid.parentNode.clientWidth >= WIDE_PX; }
+    function addCell(d, hr) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sched-cell';
+      b.dataset.slot = d * 24 + hr;
+      b.setAttribute('aria-label', (DAYS[d] || 'Day ' + (d + 1)) + ' ' + hr + ':00');
+      grid.appendChild(b);
+    }
+    function label(cls, text) {
+      var l = document.createElement('span');
+      l.className = cls;
+      l.textContent = text;
+      grid.appendChild(l);
+    }
+    function two(n) { return (n < 10 ? '0' : '') + n; }
     function build(slots) {
       grid.innerHTML = '';
       var days = Math.round(slots / 24) || 7;
+      wide = isWide();
+      grid.classList.toggle('wide', wide);
+      if (wide) {
+        grid.style.gridTemplateColumns = '2.5rem repeat(24, minmax(0, 1fr))';
+        grid.appendChild(document.createElement('span'));
+        for (var h = 0; h < 24; h++) label('sched-hour', two(h));
+        for (var d = 0; d < days; d++) {
+          label('sched-day', DAYS[d] || ('Day ' + (d + 1)));
+          for (var hh = 0; hh < 24; hh++) addCell(d, hh);
+        }
+        return;
+      }
       grid.style.gridTemplateColumns = '2.5rem repeat(' + days + ', minmax(0, 1fr))';
       grid.appendChild(document.createElement('span'));
-      for (var d = 0; d < days; d++) {
-        var h = document.createElement('span');
-        h.className = 'sched-day';
-        h.textContent = DAYS[d] || ('Day ' + (d + 1));
-        grid.appendChild(h);
-      }
+      for (var dd = 0; dd < days; dd++) label('sched-day', DAYS[dd] || ('Day ' + (dd + 1)));
       for (var hr = 0; hr < 24; hr++) {
-        var l = document.createElement('span');
-        l.className = 'sched-hour';
-        l.textContent = (hr < 10 ? '0' : '') + hr;
-        grid.appendChild(l);
-        for (var dd = 0; dd < days; dd++) {
-          var b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'sched-cell';
-          b.dataset.slot = dd * 24 + hr;
-          b.setAttribute('aria-label', (DAYS[dd] || 'Day ' + (dd + 1)) + ' ' + hr + ':00');
-          grid.appendChild(b);
-        }
+        label('sched-hour', two(hr));
+        for (var ddd = 0; ddd < days; ddd++) addCell(ddd, hr);
       }
     }
+    window.addEventListener('resize', function () {
+      if (wide !== null && isWide() !== wide) { build(table.length); draw(); }
+    });
     function pick(tab) {
       if (dirty && cur !== tab && !confirm('Discard the unsaved changes to this schedule?')) return;
       tabs.forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });

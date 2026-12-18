@@ -15,7 +15,7 @@ import (
 // encodingConfirmReason is shown before a write, for the same reason the
 // floodlight and the fisheye mode ask: this one changes what the camera
 // records, not a document.
-const encodingConfirmReason = "This restarts the stream for a few seconds. Change the encoding?"
+const encodingConfirmReason = "A new resolution restarts the stream for a few seconds. Change it?"
 
 // encodingPage is the encoder surface for one camera.
 //

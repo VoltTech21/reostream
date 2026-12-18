@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -15,12 +14,11 @@ import (
 
 	"github.com/VoltTech21/reostream/internal/baichuan"
 	"github.com/VoltTech21/reostream/internal/config"
-	"github.com/VoltTech21/reostream/internal/mqtt"
 	"github.com/VoltTech21/reostream/internal/talk"
 )
 
 // sound_follows: a camera's saved clip played through its own speaker, over
-// talk, when Frigate sees what the rule names, instead of the camera's siren
+// talk, when the recorder sees what the rule names, instead of the camera's siren
 // on the camera's own detection. Talk rather than the siren because the
 // siren takes at most 10 seconds and plays only the one sound the camera
 // holds, and because talk is what every camera with a speaker here takes
@@ -193,6 +191,12 @@ func (s *Server) playPCM(ctx context.Context, cam Camera, path, missing string) 
 	if len(pcm) == 0 {
 		return fmt.Errorf("the clip for %s is empty", cam.Name)
 	}
+	return s.playSamples(ctx, cam, pcm)
+}
+
+// playSamples plays 16 kHz mono samples through cam's speaker over talk,
+// returning once they have played.
+func (s *Server) playSamples(ctx context.Context, cam Camera, pcm []int16) error {
 	if talk.Speaking(cam.Name) || !s.clips.claim(cam.Name) {
 		return errClipBusy
 	}
@@ -225,32 +229,19 @@ func (s *Server) playPCM(ctx context.Context, cam Camera, path, missing string) 
 	return nil
 }
 
-// followSounds listens to Frigate's events and plays each rule's clip
-// until ctx ends.
-func (s *Server) followSounds(ctx context.Context, ev config.EventsConfig, cams []config.Camera) {
+// followSounds plays each rule's clip on the recorder's detections until
+// ctx ends; the listener it returns is fed them.
+func (s *Server) followSounds(ctx context.Context, cams []config.Camera) *nvrListener {
 	rules := soundRules(cams)
 	if len(rules) == 0 {
-		return
-	}
-	fp := strings.Trim(ev.FrigatePrefix, "/")
-	if fp == "" {
-		fp = "frigate"
+		return nil
 	}
 	followers := make([]*soundFollower, len(rules))
 	for i, r := range rules {
 		followers[i] = newSoundFollower(r, func() bool { return s.nights.night(r.Camera) })
-		log.Printf("control: %s: sound follows Frigate %s (%s)", r.Camera, r.Frigate, describeSoundRule(r))
+		log.Printf("control: %s: sound follows %s on the recorder (%s)", r.Camera, r.Frigate, describeSoundRule(r))
 	}
-	go mqtt.Subscribe(ctx, mqtt.SubscribeOptions{
-		Addr: ev.MQTT, ClientID: motionClientID(), User: ev.MQTTUser, Pass: ev.MQTTPassword,
-		SkipRetained: true,
-		OnError:      func(err error) { log.Printf("control: sound_follows: %s/events: %v", fp, err) },
-	}, []string{fp + "/events"}, func(_ string, payload []byte) {
-		var m frigateEventMsg
-		if json.Unmarshal(payload, &m) != nil {
-			return
-		}
-		now := time.Now()
+	return &nvrListener{event: func(m frigateEventMsg, now time.Time) {
 		for _, f := range followers {
 			why, play := f.event(m, now)
 			if !play {
@@ -270,5 +261,5 @@ func (s *Server) followSounds(ctx context.Context, ev config.EventsConfig, cams 
 				log.Printf("control: %s: played the clip for %s", cam.Name, why)
 			}()
 		}
-	})
+	}}
 }

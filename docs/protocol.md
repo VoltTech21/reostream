@@ -249,3 +249,26 @@ empty `<HeartBeat version="1.1"/>` request, with a reply carrying `size`, `sec`,
 
 The 10 second ping has kept sessions alive across a fully cut over fleet for as long as
 this project has run, and it stays. Nothing depends on the heartbeat.
+
+## Day and night mode, message 296
+
+A camera with `<report>1</report>` in its Support item (the fisheye here,
+FE-P) pushes a `DayNightEventList` on message 33 when its sensor switches,
+`<switching>1</switching>` then `0`, and once on each new alarm session at
+night. The Duo 3 PoE and the RLC-810A, which lack that element, push nothing:
+about 140 alarm sessions on the Duo 3 through dusk carried only 33, 78, 79 and
+291, and the 810A switched both ways under room lights with no push.
+
+All three answer message 296, the day and night threshold read, with the mode
+they are in now beside the threshold:
+
+    <DayNightThreshold version="1.1"><channelId>0</channelId>
+    <threshold>custom</threshold><stat>night</stat>
+    <thresholdval><min>0</min><max>100</max><cur>50</cur></thresholdval>
+    </DayNightThreshold>
+
+`stat` followed the 810A's switch within the 2 s it was polled at, lights off
+and on, and read night on the fisheye 4 s after its push. A read with the login
+takes 30 to 50 ms on the Duo 3. The CGI `GetIrLights` value is not the mode: it
+stayed `Auto` on the 810A through a switch to night, and reads `On`, outside
+its own range, on the Duo 3 at dusk.

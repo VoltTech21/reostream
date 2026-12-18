@@ -44,6 +44,11 @@
 {{$addr := .Address}}
 {{range .Report.RecorderCams}}
 {{$key := printf "%s#%d" $addr .Channel}}
+{{if .Added}}
+<div class="found-channel found-added">
+<span>Channel {{.Channel}}{{with .Name}}: {{.}}{{end}} <span class="hint">(already added)</span></span>
+</div>
+{{else}}
 <div class="found-channel">
 <label class="found-pick">
 <input type="checkbox" name="add" value="{{$key}}"{{if .Online}} checked{{end}}>
@@ -59,6 +64,7 @@
 <label><input type="checkbox" name="streams.{{$key}}" value="extern"> extern</label>
 </span>
 </div>
+{{end}}
 {{end}}
 {{else}}
 <p class="hint">An NVR or Home Hub with no cameras on it yet.</p>
@@ -127,7 +133,7 @@ Enter this camera's login:</p>
 <div class="table-wrap">
 <table>
 <tr><th>Use</th><th>Stream</th><th>Codec</th><th>Resolution</th></tr>
-{{$addr := .Address}}
+{{$addr := .Address}}{{if .Report.OneConnection}}<input type="hidden" name="one_connection.{{$addr}}" value="1">{{end}}
 {{range .Report.Streams}}
 <tr>
 {{if or .Absent .Undetermined}}

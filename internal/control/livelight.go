@@ -133,3 +133,19 @@ func (s *Server) readLightNow(ctx context.Context, cam Camera) lightState {
 	s.lights.set(cam.Name, st)
 	return st
 }
+
+// hasFloodlight is whether a camera's connect report should mention its
+// floodlight. Every camera pushes a floodlight report (msg 291), status 0
+// on those with no light at all, so the report alone says nothing; the
+// Support block's ledCtrl does (baichuan.Support.HasFloodlight). Unknown
+// support keeps the mention rather than hide a real light.
+func (s *Server) hasFloodlight(camera string) bool {
+	cam, err := s.byName(camera)
+	if err != nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	id := s.identForView(ctx, cam)
+	return id.Support == nil || id.Support.HasFloodlight(cam.Channel)
+}

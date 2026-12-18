@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/VoltTech21/reostream/internal/config"
@@ -18,15 +18,15 @@ import (
 
 // The Audio page's "Sound on detection": who sounds the speaker, the
 // camera's own siren on its own detection or reostream playing the clip on
-// Frigate's, and the clip itself. As with the light, the switch moves both
+// the NVR's, and the clip itself. As with the light, the switch moves both
 // halves together: the sound_* lines and the camera's siren on detection,
-// off when Frigate takes it and on when the camera does.
+// off when the NVR takes it and on when the camera does.
 
 type soundControlView struct {
-	Frigate                     bool
-	FrigateCamera, Zones, Hours string
-	Cooldown                    int
-	Summary                     string
+	Frigate  bool
+	Rule     ruleView
+	Cooldown int
+	Summary  string
 	// ClipSeconds is the saved clip's length, 0 when there is none.
 	ClipSeconds float64
 }
@@ -43,11 +43,15 @@ func (s *Server) soundControlFor(name string) (soundControlView, bool) {
 	if !ok || cam.Sleeps() {
 		return soundControlView{}, false
 	}
-	v := soundControlView{Frigate: cam.FrigateSound(), FrigateCamera: cam.SoundFollows,
-		Zones: strings.Join(cam.SoundZones, ", "), Hours: cam.SoundHours, Cooldown: cam.SoundCooldown}
-	if v.FrigateCamera == "" {
-		v.FrigateCamera, v.Hours = cam.Name, "dark"
+	v := soundControlView{Frigate: cam.FrigateSound(), Cooldown: cam.SoundCooldown}
+	fcams := s.nvrCameras(cfg.Events)
+	follows, hours := cam.SoundFollows, cam.SoundHours
+	if follows == "" {
+		follows, hours = defaultFrigateCamera(fcams, cam.Name), "dark"
 	}
+	v.Rule = newRuleView(fcams, follows, cam.SoundLabels, cam.SoundZones, hours, false)
+	v.Rule.For = "Plays for"
+	v.Rule.setNVR(cfg.Events, cam.SoundLabels, cam.SoundFollows == "")
 	if v.Frigate {
 		if rules := soundRules([]config.Camera{cam}); len(rules) == 1 {
 			v.Summary = describeSoundRule(rules[0])
@@ -120,6 +124,44 @@ func (s *Server) serveClipTest(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, true, "played")
 }
 
+// serveSoundPreview plays a sound the page has not saved through the
+// speaker over talk: a recording or a file, heard from the camera before
+// Upload replaces the siren with it. Nothing is stored and nothing on the
+// camera changes. Its loudness follows the talk gain, not the siren's
+// volume.
+func (s *Server) serveSoundPreview(w http.ResponseWriter, r *http.Request) {
+	cam, err := s.byName(r.PathValue("name"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	limit := int(clipMax/time.Second) * clipRate * 2
+	raw, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
+	if err != nil || len(raw) < 2 || len(raw)%2 != 0 {
+		jsonReply(w, false, "the sound did not arrive whole")
+		return
+	}
+	if len(raw) > limit {
+		jsonReply(w, false, "a preview is at most 30 seconds")
+		return
+	}
+	pcm := make([]int16, len(raw)/2)
+	for i := range pcm {
+		pcm[i] = int16(binary.LittleEndian.Uint16(raw[2*i:]))
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), clipMax+15*time.Second)
+	defer cancel()
+	if err := s.playSamples(ctx, cam, pcm); err != nil {
+		if errors.Is(err, errClipBusy) {
+			jsonReply(w, false, "the speaker is in use; try again when it is free")
+			return
+		}
+		jsonReply(w, false, err.Error())
+		return
+	}
+	jsonReply(w, true, "played")
+}
+
 // serveSoundControl switches who sounds the speaker.
 func (s *Server) serveSoundControl(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -143,18 +185,18 @@ func (s *Server) serveSoundControl(w http.ResponseWriter, r *http.Request) {
 	var sirenOn bool
 	cam, note, err := s.editCamera(name, func(cam *config.Camera) error {
 		switch r.FormValue("by") {
-		case "frigate":
-			cam.SoundFollows = strings.TrimSpace(r.FormValue("frigate_camera"))
-			if cam.SoundFollows == "" {
-				return fmt.Errorf("name the Frigate camera whose detections play the clip")
+		case "nvr", "frigate":
+			f, err := parseRuleForm(r)
+			if err != nil {
+				return err
 			}
-			cam.SoundZones = splitList(r.FormValue("zones"))
+			cam.SoundFollows, cam.SoundLabels, cam.SoundZones = f.FrigateCamera, f.Labels, f.Zones
 			cd, err := formSeconds(r.FormValue("cooldown"), "cooldown")
 			if err != nil {
 				return err
 			}
 			cam.SoundCooldown = cd
-			cam.SoundHours = strings.TrimSpace(r.FormValue("hours"))
+			cam.SoundHours = f.Hours
 			cam.SoundControl = ""
 		case "camera":
 			if cam.SoundFollows != "" {
@@ -162,7 +204,7 @@ func (s *Server) serveSoundControl(w http.ResponseWriter, r *http.Request) {
 			}
 			sirenOn = true
 		default:
-			return fmt.Errorf("%q is neither camera nor frigate", r.FormValue("by"))
+			return fmt.Errorf("%q is neither camera nor NVR", r.FormValue("by"))
 		}
 		return nil
 	})
@@ -173,7 +215,7 @@ func (s *Server) serveSoundControl(w http.ResponseWriter, r *http.Request) {
 
 	who := "the camera's own siren on its own detection"
 	if cam.FrigateSound() {
-		who = "the saved clip, on Frigate's detections"
+		who = "the saved clip, on " + s.nvrName() + "'s detections"
 		if rules := soundRules([]config.Camera{cam}); len(rules) == 1 {
 			who += " (" + describeSoundRule(rules[0]) + ")"
 		}

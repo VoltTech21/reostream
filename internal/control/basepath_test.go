@@ -434,3 +434,23 @@ func TestIngressStreamHostIsTheLANAddressForANamedHost(t *testing.T) {
 		t.Errorf("direct request: stream host %q, want nvr.example.com", got)
 	}
 }
+
+// Home Assistant 2027.12 sends only X-Forwarded-Prefix (D#71).
+func TestIngressReadsXForwardedPrefix(t *testing.T) {
+	s := newTestServer(t, Options{ConfigPath: writeTestConfig(t), AllowNoPassword: true, HAIngress: true})
+	r := ingressRequest("GET", "/")
+	r.Header.Del("X-Ingress-Path")
+	r.Header.Set("X-Forwarded-Prefix", "/api/hassio_ingress/tok-123")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if got := w.Header().Get("Location"); got != "/api/hassio_ingress/tok-123/setup" {
+		t.Fatalf("redirect went to %q, want the prefix's /setup", got)
+	}
+	// Still trusted from the Supervisor only.
+	r.RemoteAddr = "192.168.1.50:40000"
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if got := w.Header().Get("Location"); strings.HasPrefix(got, "/api/hassio_ingress") {
+		t.Fatalf("prefix taken from a LAN address: %q", got)
+	}
+}

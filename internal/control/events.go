@@ -32,6 +32,8 @@ type relayEvent struct {
 	On     bool      `json:"on"`
 	Time   time.Time `json:"time"`
 	Note   string    `json:"note,omitempty"`
+	// From is the camera whose detection marked this one (kind "marked").
+	From string `json:"from,omitempty"`
 }
 
 type eventRelay struct {
@@ -232,6 +234,18 @@ func (r *eventRelay) snapshot() []relayEvent {
 	return out
 }
 
+// sawPress reports whether camera has had a doorbell press since start.
+func (r *eventRelay) sawPress(camera string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.recent {
+		if e.Camera == camera && e.Kind == "visitor" {
+			return true
+		}
+	}
+	return false
+}
+
 // frigateLabel maps a camera's object type to Frigate's label for it.
 func frigateLabel(kind string) string {
 	switch kind {
@@ -285,7 +299,7 @@ func (s *Server) syncRelay() {
 		b, _ := json.Marshal(ev)
 		t, _ := json.Marshal(topics)
 		d, _ := json.Marshal(discovery)
-		l, _ := json.Marshal([]any{lightRules(cfg.Cameras), soundRules(cfg.Cameras), pressRulesKey(cfg.Cameras)})
+		l, _ := json.Marshal([]any{lightRules(cfg.Cameras), soundRules(cfg.Cameras), pressRulesKey(cfg.Cameras), markRules(cfg)})
 		key = string(b) + "|" + strings.Join(names, ",") + "|" + string(t) + "|" + string(d) + "|" + fmt.Sprint(listen != nil) + "|" + string(l)
 	}
 	s.relay.mu.Lock()
@@ -343,6 +357,63 @@ func (s *Server) syncRelay() {
 	presses := newPressReplier(s, cfg.Cameras)
 	fr := &frigateEvents{base: strings.TrimRight(ev.Frigate, "/"), motion: ev.FrigateMotion, open: map[string]string{}}
 	var pubMu sync.Mutex
+	marks := newMarker(markRules(cfg), nil)
+	// A mark is told on its own goroutine, in order, under pubMu: it can
+	// start inside handle, which already holds pubMu.
+	markQ := make(chan relayEvent, 256)
+	marks.out = func(target, from, label string, on bool, at time.Time) {
+		select {
+		case markQ <- relayEvent{Camera: target, Kind: "marked", On: on, Time: at, From: from, Note: label}:
+		default:
+			log.Printf("control: also_mark: %s: dropped, the queue is full", target)
+		}
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case e := <-markQ:
+				label := e.Note
+				e.Note = ""
+				pubMu.Lock()
+				var notes []string
+				if mq != nil {
+					mq.Publish(prefix+"/"+e.Camera+"/marked", []byte(haOnOff(e.On)), 0, true)
+					b, _ := json.Marshal(e)
+					mq.Publish(prefix+"/"+e.Camera+"/event", b, 0, false)
+				}
+				if fr.base != "" {
+					if note := fr.mark(ctx, e.Camera, e.From, label, e.On, e.Time); note != "" {
+						notes = append(notes, note)
+					}
+				}
+				hooks.send(e)
+				e.Note = strings.Join(notes, "; ")
+				s.relay.remember(e)
+				pubMu.Unlock()
+			}
+		}
+	}()
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				marks.sweep(now)
+			}
+		}
+	}()
+	if mq != nil {
+		// A mark left on by the last relay, or by a restart mid-mark, is
+		// retained at the broker; nothing is marked yet.
+		for _, t := range marks.targets() {
+			mq.Publish(prefix+"/"+t+"/marked", []byte("OFF"), 0, true)
+		}
+	}
 	handle := func(c alarms.Change) {
 		e := relayEvent{Camera: c.Camera, Kind: c.Kind, On: c.On, Time: c.Time}
 		pubMu.Lock()
@@ -382,6 +453,7 @@ func (s *Server) syncRelay() {
 		if c.Kind == "visitor" && c.On {
 			presses.press(ctx, c.Camera, c.Time)
 		}
+		marks.camera(c.Camera, c.Kind, c.On, c.Time)
 		hooks.send(e)
 		e.Note = strings.Join(notes, "; ")
 		s.relay.remember(e)
@@ -413,12 +485,25 @@ func (s *Server) syncRelay() {
 	}
 	if ev.MQTT != "" {
 		s.listenCommands(ctx, mq, ev, prefix, cfg.Cameras)
-		s.followLights(ctx, mq, ev, prefix, cfg.Cameras)
-		s.followSounds(ctx, ev, cfg.Cameras)
+		var ls []nvrListener
+		for _, l := range []*nvrListener{s.followLights(ctx, mq, prefix, cfg.Cameras), s.followSounds(ctx, cfg.Cameras)} {
+			if l != nil {
+				ls = append(ls, *l)
+			}
+		}
+		if len(marks.byNVR) > 0 {
+			ls = append(ls, nvrListener{event: marks.event})
+		}
+		s.listenNVR(ctx, ev, ls)
 	}
 	if len(discovery) > 0 {
 		s.startDiscovery(ctx, mq, ev, prefix, cfg.Cameras, discovery)
 	}
+	s.reports.mu.Lock()
+	s.reports.keep = func(camera, fact string) bool {
+		return !strings.HasPrefix(fact, "floodlight ") || s.hasFloodlight(camera)
+	}
+	s.reports.mu.Unlock()
 	s.relay.watched = map[string]bool{}
 	for _, name := range names {
 		s.relay.watched[name] = true
@@ -544,7 +629,12 @@ func (f *frigateEvents) change(ctx context.Context, c alarms.Change) string {
 	if c.Kind == "motion" && !f.motion {
 		return ""
 	}
-	key := c.Camera + "/" + frigateLabel(c.Kind)
+	return f.open1(ctx, c, c.Camera+"/"+frigateLabel(c.Kind), frigateLabel(c.Kind), "reolink")
+}
+
+// open1 opens the event key on c's camera when its first holder (c.Kind)
+// comes, and ends it when its last goes.
+func (f *frigateEvents) open1(ctx context.Context, c alarms.Change, key, label, sub string) string {
 	if c.On {
 		if f.holders == nil {
 			f.holders = map[string]map[string]bool{}
@@ -557,10 +647,10 @@ func (f *frigateEvents) change(ctx context.Context, c alarms.Change) string {
 			return ""
 		}
 		body, _ := json.Marshal(map[string]any{
-			"sub_label": "reolink", "score": 1, "duration": nil, "include_recording": true,
+			"sub_label": sub, "score": 1, "duration": nil, "include_recording": true,
 		})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost,
-			fmt.Sprintf("%s/api/events/%s/%s/create", f.base, c.Camera, frigateLabel(c.Kind)), bytes.NewReader(body))
+			fmt.Sprintf("%s/api/events/%s/%s/create", f.base, c.Camera, label), bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := frigateClient.Do(req)
 		if err != nil {
@@ -618,6 +708,20 @@ func (f *frigateEvents) change(ctx context.Context, c alarms.Change) string {
 	}
 }
 
+// mark opens or ends the Frigate event for camera's mark, labelled by what
+// camera from saw. One event per mark, however many detections hold it.
+func (f *frigateEvents) mark(ctx context.Context, camera, from, label string, on bool, at time.Time) string {
+	kind := "mark:" + from
+	if !on {
+		// The mark has ended whoever held it; end it as the holder that
+		// opened it.
+		for k := range f.holders["mark/"+camera] {
+			kind = k
+		}
+	}
+	return f.open1(ctx, alarms.Change{Camera: camera, Kind: kind, On: on, Time: at}, "mark/"+camera, frigateLabel(label), "from "+from)
+}
+
 // frigateEndRetries are the waits before asking Frigate again to end an
 // event it does not have yet. #26's Frigate had it after 3 seconds.
 var frigateEndRetries = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
@@ -627,12 +731,33 @@ type eventsPage struct {
 	Title  string
 	Events config.EventsConfig
 	Flash  *Flash
+	// Tab is the Integrations tab shown: ha, frigate (the NVR tab),
+	// webhooks or recent.
+	Tab string
+	// Marks is every wired camera's also_mark, for the NVR tab.
+	Marks []markRow
 }
 
+var eventTabs = map[string]string{"ha": "Home Assistant", "frigate": "NVR", "webhooks": "Webhooks", "recent": "Recent events"}
+
+// serveEventsPage is the [events] part of Integrations, one tab at a time.
+// /settings/events, the page's old address, shows the first tab.
 func (s *Server) serveEventsPage(w http.ResponseWriter, r *http.Request) {
-	page := eventsPage{Title: "Events", Flash: s.takeFlash(r)}
-	if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil && cfg.Events != nil {
-		page.Events = *cfg.Events
+	tab := r.PathValue("tab")
+	if tab == "" {
+		tab = "ha"
+	}
+	label, ok := eventTabs[tab]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	page := eventsPage{Title: "Integrations · " + label, Flash: s.takeFlash(r), Tab: tab}
+	if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil {
+		if cfg.Events != nil {
+			page.Events = *cfg.Events
+		}
+		page.Marks = markRows(cfg)
 	}
 	s.render(w, r, "events.html", page)
 }
@@ -643,35 +768,60 @@ func (s *Server) serveRecentEvents(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(s.relay.snapshot())
 }
 
+// saveEventsPage saves one Integrations tab (the form's "tab"), keeping
+// every field of the other tabs as the file has it: a box or checkbox that
+// is not on the form must not read as cleared. With no tab it is the old
+// single form, every field at once.
 func (s *Server) saveEventsPage(w http.ResponseWriter, r *http.Request) {
-	ev := config.EventsConfig{
-		MQTT:          strings.TrimSpace(r.FormValue("mqtt")),
-		MQTTUser:      strings.TrimSpace(r.FormValue("mqtt_user")),
-		MQTTPassword:  r.FormValue("mqtt_password"),
-		Prefix:        strings.Trim(strings.TrimSpace(r.FormValue("prefix")), "/"),
-		Frigate:       strings.TrimRight(strings.TrimSpace(r.FormValue("frigate")), "/"),
-		FrigateMotion: r.FormValue("frigate_motion") == "1",
-		HADiscovery:   r.FormValue("ha_discovery") == "1",
+	tab := r.FormValue("tab")
+	if tab == "marks" {
+		s.saveMarks(w, r)
+		return
 	}
-	if r.FormValue("update_check") != "1" {
-		off := false
-		ev.UpdateCheck = &off
-	}
-	if ev.MQTTPassword == "" {
-		if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil && cfg.Events != nil {
-			ev.MQTTPassword = cfg.Events.MQTTPassword // the box is blank, not cleared
-		}
-	}
-	for _, line := range strings.Split(r.FormValue("webhooks"), "\n") {
-		if u := strings.TrimSpace(line); u != "" {
-			ev.Webhooks = append(ev.Webhooks, u)
-		}
-	}
-	ev.WebhookKinds = splitList(r.FormValue("webhook_kinds"))
-	ev.WebhookEnds = r.FormValue("webhook_ends") == "1"
-	// Not on this form, so kept as the file has it.
+	var ev config.EventsConfig
+	cur := config.EventsConfig{}
 	if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil && cfg.Events != nil {
-		ev.FrigatePrefix = cfg.Events.FrigatePrefix
+		cur = *cfg.Events
+	}
+	ev = cur
+	if tab == "" || tab == "ha" {
+		ev.MQTT = strings.TrimSpace(r.FormValue("mqtt"))
+		ev.MQTTUser = strings.TrimSpace(r.FormValue("mqtt_user"))
+		ev.MQTTPassword = r.FormValue("mqtt_password")
+		ev.Prefix = strings.Trim(strings.TrimSpace(r.FormValue("prefix")), "/")
+		ev.HADiscovery = r.FormValue("ha_discovery") == "1"
+		ev.UpdateCheck = nil
+		if r.FormValue("update_check") != "1" {
+			off := false
+			ev.UpdateCheck = &off
+		}
+		if ev.MQTTPassword == "" {
+			ev.MQTTPassword = cur.MQTTPassword // the box is blank, not cleared
+		}
+	}
+	if tab == "" || tab == "frigate" {
+		if r.Form.Has("nvr") {
+			ev.NVR = r.FormValue("nvr")
+			if ev.NVR == "frigate" {
+				ev.NVR = ""
+			}
+			ev.NVRTopic = strings.TrimSpace(r.FormValue("nvr_topic"))
+			if ev.NVRTopic == (config.EventsConfig{NVR: ev.NVR}).NVRTopicFor() {
+				ev.NVRTopic = ""
+			}
+		}
+		ev.Frigate = strings.TrimRight(strings.TrimSpace(r.FormValue("frigate")), "/")
+		ev.FrigateMotion = r.FormValue("frigate_motion") == "1"
+	}
+	if tab == "" || tab == "webhooks" {
+		ev.Webhooks = nil
+		for _, line := range strings.Split(r.FormValue("webhooks"), "\n") {
+			if u := strings.TrimSpace(line); u != "" {
+				ev.Webhooks = append(ev.Webhooks, u)
+			}
+		}
+		ev.WebhookKinds = splitList(r.FormValue("webhook_kinds"))
+		ev.WebhookEnds = r.FormValue("webhook_ends") == "1"
 	}
 	if ev.Frigate != "" && !strings.HasPrefix(ev.Frigate, "http://") && !strings.HasPrefix(ev.Frigate, "https://") {
 		ev.Frigate = "http://" + ev.Frigate
@@ -688,6 +838,12 @@ func (s *Server) saveEventsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if ev.FrigateMotion {
 		b.WriteString("frigate_motion = true\n")
+	}
+	if ev.NVR != "" {
+		fmt.Fprintf(&b, "nvr = %q\n", ev.NVR)
+	}
+	if ev.NVRTopic != "" {
+		fmt.Fprintf(&b, "nvr_topic = %q\n", ev.NVRTopic)
 	}
 	writeTOMLList(&b, "webhooks", ev.Webhooks)
 	writeTOMLList(&b, "webhook_kinds", ev.WebhookKinds)
@@ -710,7 +866,11 @@ func (s *Server) saveEventsPage(w http.ResponseWriter, r *http.Request) {
 		s.syncRelay()
 		s.setFlash(w, r, Flash{Outcome: "confirmed", Message: "Saved"})
 	}
-	http.Redirect(w, r, "/settings/events", http.StatusSeeOther)
+	back := "/settings/events"
+	if _, ok := eventTabs[tab]; ok {
+		back = "/settings/integrations/" + tab
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
 func writeTOMLList(b *strings.Builder, key string, values []string) {

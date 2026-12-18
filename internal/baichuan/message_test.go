@@ -208,3 +208,17 @@ func TestStartsPacketFollowsBinaryData(t *testing.T) {
 		})
 	}
 }
+
+func TestReaderCallsAShortForeignReplyBadMagic(t *testing.T) {
+	// A Google Cast receiver's answer on port 9000: a TLS protocol_version
+	// alert, then EOF (#74).
+	r := NewReader(bytes.NewReader([]byte{0x15, 0x03, 0x01, 0x00, 0x02, 0x02, 0x46}))
+	if _, err := r.Next(); !errors.Is(err, ErrBadMagic) {
+		t.Fatalf("err %v, want ErrBadMagic", err)
+	}
+	// A real header cut short is still just a short read.
+	r = NewReader(bytes.NewReader(magicClient[:3]))
+	if _, err := r.Next(); errors.Is(err, ErrBadMagic) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("err %v, want ErrUnexpectedEOF", err)
+	}
+}

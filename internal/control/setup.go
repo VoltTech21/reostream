@@ -219,7 +219,7 @@ func (s *Server) serveURLs(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "urls.html", page)
 }
 
-// nvrPage is Settings > Connect to NVR.
+// nvrPage is Settings > Integrations > Recorders.
 type nvrPage struct {
 	Title string
 	URLs  RecorderURLs
@@ -245,7 +245,7 @@ func (p nvrPage) RTSPPath(cam, stream string) string {
 // serveNVR shows the recorder snippets; a POST runs the Frigate config
 // updater on a pasted config.
 func (s *Server) serveNVR(w http.ResponseWriter, r *http.Request) {
-	page := nvrPage{Title: "Connect to NVR", Tab: "frigate"}
+	page := nvrPage{Title: "Integrations · Recorders", Tab: "frigate"}
 	cfg, err := config.LoadRaw(s.opts.ConfigPath)
 	if err != nil {
 		page.Error = err.Error()

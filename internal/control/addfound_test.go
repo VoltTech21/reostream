@@ -151,3 +151,26 @@ func TestTheSuggestedNameComesFromTheLastOctet(t *testing.T) {
 		}
 	}
 }
+
+// A camera the probe found allows one connection keeps that when added from
+// the search, as from the add-one form (#44, a D800).
+func TestAFoundOneConnectionCameraIsAddedThatWay(t *testing.T) {
+	ts, path := addFoundServer(t)
+	postAddFound(t, ts, url.Values{
+		"add":                       {"192.0.2.10", "192.0.2.11"},
+		"name.192.0.2.10":           {"d800"},
+		"name.192.0.2.11":           {"other"},
+		"streams.192.0.2.10":        {"main", "sub", "extern"},
+		"streams.192.0.2.11":        {"main"},
+		"one_connection.192.0.2.10": {"1"},
+		"username":                  {"admin"},
+		"password":                  {"hunter2hunter2"},
+	})
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), "one_connection = true"); n != 1 {
+		t.Fatalf("one_connection set %d times, want once (d800 only):\n%s", n, raw)
+	}
+}

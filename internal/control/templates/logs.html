@@ -14,8 +14,30 @@
 <button type="button" class="quiet" id="log-copy">Copy</button>
 <button type="button" class="quiet" id="log-dl" data-header="{{.Header}}">Download</button>
 <button type="button" class="quiet" id="log-clear">Clear</button>
+<button type="button" id="log-report">Report a problem</button>
 </div>
 </div>
+{{/* Report a problem: the version, system and cameras (the Download
+     header) and the last lines of the log, with addresses, logins and
+     camera IDs taken out, put in a GitHub issue or copied or saved for
+     sending some other way. reostream sends nothing itself: the issue
+     only exists if the person submits it on GitHub. */}}
+<dialog id="report" class="report">
+<form method="dialog" class="report-form">
+<h2>Report a problem</h2>
+<label class="field"><span class="label">What went wrong</span><textarea id="rep-what" rows="3" placeholder="What you did, what you expected, what happened instead"></textarea></label>
+<label class="inline-check"><input type="checkbox" id="rep-names"> Hide camera names (cam1, cam2, ...)</label>
+<p class="hint">IP addresses, logins, passwords, tokens and camera IDs are taken out. Read it before you send it.</p>
+<pre class="report-preview" id="rep-preview"></pre>
+<div class="buttonrow report-actions">
+<button type="button" id="rep-github">Open GitHub issue</button>
+<button type="button" class="quiet" id="rep-copy">Copy report</button>
+<button type="button" class="quiet" id="rep-dl">Download report</button>
+<button type="submit" class="linkish">Close</button>
+</div>
+<p class="hint">GitHub asks you to sign in first. Its form holds the last lines that fit; the full report downloads too, to drag into the issue. No GitHub account? Copy or download it and send it any other way.</p>
+</form>
+</dialog>
 <button type="button" class="linkish" id="log-earlier" hidden>Show earlier lines</button>
 <div class="log" id="log" role="log" aria-live="off"></div>
 <script>
@@ -113,6 +135,67 @@
     a.download = 'reostream-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.log';
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+
+  // Report a problem.
+  var rep = document.getElementById('report'), repWhat = document.getElementById('rep-what');
+  var repNames = document.getElementById('rep-names'), repPre = document.getElementById('rep-preview');
+  var header = document.getElementById('log-dl').dataset.header || '';
+  var REPORT_LINES = 150;
+  function scrub(text) {
+    text = text.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<ip>');
+    // Four groups or more, or a "::", so a clock time (15:04:05) stays.
+    text = text.replace(/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b/gi, '<ip>');
+    text = text.replace(/(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:?)*/gi, function (m) { return m.length > 2 ? '<ip>' : m; });
+    text = text.replace(/\/(home|Users)\/[^\/\s]+/g, '/$1/<user>');
+    text = text.replace(/\b(user(?:name)?|pass(?:word)?|pwd|token|key|secret|auth)(["']?\s*[=:]\s*)("[^"]*"|\S+)/gi, '$1$2<hidden>');
+    text = text.replace(/\b[0-9A-Z]{16}\b/g, '<uid>');
+    if (repNames.checked) {
+      cams.slice().sort(function (a, b) { return b.length - a.length; }).forEach(function (c, i) {
+        var n = 'cam' + (cams.indexOf(c) + 1);
+        text = text.split(c).join(n);
+      });
+    }
+    return text;
+  }
+  function report() {
+    var what = repWhat.value.trim();
+    return scrub((what ? 'What went wrong:\n' + what + '\n\n' : '') + header + '\n' + lines.slice(-REPORT_LINES).join('\n') + '\n');
+  }
+  function drawReport() { repPre.textContent = report(); }
+  document.getElementById('log-report').addEventListener('click', function () { drawReport(); rep.showModal(); repWhat.focus(); });
+  repWhat.addEventListener('input', drawReport);
+  repNames.addEventListener('change', drawReport);
+  function saveReport() {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([report()], {type: 'text/plain'}));
+    a.download = 'reostream-report-' + new Date().toISOString().slice(0, 10) + '.txt';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+  document.getElementById('rep-dl').addEventListener('click', saveReport);
+  document.getElementById('rep-copy').addEventListener('click', function (e) {
+    var b = e.currentTarget, text = report();
+    var done = function (ok) { b.textContent = ok ? 'Copied' : 'Copy failed'; setTimeout(function () { b.textContent = 'Copy report'; }, 1400); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+    else { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); var ok = false; try { ok = document.execCommand('copy'); } catch (x) {} ta.remove(); done(ok); }
+  });
+  // A link carries the issue's text, so it has to stay short: the
+  // description and header always, then as many of the newest lines as
+  // fit in about 6,000 characters of URL.
+  document.getElementById('rep-github').addEventListener('click', function () {
+    var what = repWhat.value.trim();
+    var title = what ? what.split('\n')[0].slice(0, 80) : 'Problem report';
+    var head = (what ? what + '\n\n' : '') + '```\n' + scrub(header);
+    var recent = lines.slice(-REPORT_LINES).map(scrub), body = '', keep = recent.length;
+    var base = 'https://github.com/VoltTech21/reostream/issues/new?title=' + encodeURIComponent(scrub(title)) + '&body=';
+    do {
+      body = head + '\n' + recent.slice(recent.length - keep).join('\n') + '\n```\n' + (keep < recent.length ? '\n(The full report is attached.)\n' : '');
+      if ((base + encodeURIComponent(body)).length <= 6000) break;
+      keep = Math.floor(keep * 0.8);
+    } while (keep > 0);
+    saveReport();
+    window.open(base + encodeURIComponent(body), '_blank', 'noopener');
   });
 
   fetch('{{base}}/logs/history').then(function (r) { return r.json(); }).then(function (ls) { lines = (ls || []).concat(lines); render(); });

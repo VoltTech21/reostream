@@ -105,6 +105,16 @@ type Camera struct {
 	// SoundControl is as LightControl: "camera" pauses the rule.
 	SoundControl string `toml:"sound_control"`
 
+	// AlsoMark names other cameras marked whenever this one detects
+	// something: each gets prefix/<camera>/marked ON with the webhooks
+	// told, and a Frigate event when [events] frigate is set, for as long
+	// as the detection lasts. A camera that is being marked does not pass
+	// it on, so two cameras that mark each other do not loop.
+	AlsoMark []string `toml:"also_mark"`
+	// MarkBy is whose detections mark them: "nvr" (the [events] nvr's,
+	// the default when it is heard over MQTT) or "camera" (its own).
+	MarkBy string `toml:"mark_by"`
+
 	// ReplyOnPress names a quick reply (uploaded on the Audio page) that a
 	// doorbell plays when its button is pressed and nobody answers within
 	// ReplyWait seconds; 0 plays it at once. Empty is off.
@@ -316,6 +326,17 @@ type EventsConfig struct {
 	// FrigateMotion also sends plain motion to Frigate, which finds motion
 	// itself, so it is off unless asked for.
 	FrigateMotion bool `toml:"frigate_motion"`
+	// NVR is the recorder whose detections light_follows, sound_follows
+	// and also_mark listen to: "frigate" (the default), "blueiris",
+	// "homeassistant" or "other". Frigate is heard on its own topics;
+	// the others on NVRTopic.
+	NVR string `toml:"nvr"`
+	// NVRTopic is where a recorder other than Frigate reports each
+	// camera's alerts, with {camera} standing for its name for the camera.
+	// The payload is ON or OFF, the label alone ("person"), labels with
+	// scores as Blue Iris's &MEMO gives them ("person:87%,car:61%"), or
+	// JSON with "on" and "label". Empty takes the recorder's default.
+	NVRTopic string `toml:"nvr_topic"`
 	// HADiscovery announces each camera to Home Assistant over MQTT
 	// discovery, so it appears there as a device with its sensors. It
 	// needs MQTT set.
@@ -333,6 +354,33 @@ type EventsConfig struct {
 	// sends each kind ending, not only starting.
 	WebhookKinds []string `toml:"webhook_kinds"`
 	WebhookEnds  bool     `toml:"webhook_ends"`
+}
+
+// NVRKinds are the recorders [events] nvr names.
+var NVRKinds = []string{"frigate", "blueiris", "homeassistant", "other"}
+
+// NVRKind is nvr with its default.
+func (e EventsConfig) NVRKind() string {
+	if e.NVR == "" {
+		return "frigate"
+	}
+	return e.NVR
+}
+
+// NVRTopicFor is the topic pattern a recorder other than Frigate is heard
+// on: nvr_topic, or the recorder's default. Blue Iris's is what its alert
+// action is told to publish; Home Assistant's is for an automation to.
+func (e EventsConfig) NVRTopicFor() string {
+	if e.NVRTopic != "" {
+		return e.NVRTopic
+	}
+	switch e.NVRKind() {
+	case "blueiris":
+		return "BlueIris/{camera}/alert"
+	case "homeassistant", "other":
+		return "nvr/{camera}/alert"
+	}
+	return ""
 }
 
 // ChecksForUpdates reports update_check: on unless set false.
@@ -533,6 +581,12 @@ func LoadRaw(path string) (*Config, error) {
 // and the loser blocks the winner until the camera times the session out.
 func (c *Config) Validate() error {
 	if c.Events != nil {
+		if e := c.Events; e.NVR != "" && !slices.Contains(NVRKinds, e.NVR) {
+			return fmt.Errorf("[events] nvr is %q; use %s", e.NVR, strings.Join(NVRKinds, ", "))
+		}
+		if t := c.Events.NVRTopic; t != "" && (!strings.Contains(t, "{camera}") || strings.ContainsAny(t, "#+")) {
+			return fmt.Errorf("[events] nvr_topic %q needs {camera} where the camera's name goes, and no wildcards", t)
+		}
 		for _, u := range c.Events.Webhooks {
 			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 				return fmt.Errorf("[events] webhooks: %q is not an http or https URL", u)
@@ -605,6 +659,9 @@ func (c *Config) Validate() error {
 			return err
 		}
 		if err := cam.validateSound(c.Events); err != nil {
+			return err
+		}
+		if err := c.validateMarks(cam); err != nil {
 			return err
 		}
 		if cam.ReplyWait < 0 || cam.ReplyWait > 120 {
@@ -704,6 +761,36 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+func (c *Config) validateMarks(cam Camera) error {
+	switch cam.MarkBy {
+	case "", "nvr", "camera":
+	default:
+		return fmt.Errorf("camera %q: mark_by is %q; use \"nvr\" or \"camera\"", cam.Name, cam.MarkBy)
+	}
+	for _, m := range cam.AlsoMark {
+		if m == cam.Name {
+			return fmt.Errorf("camera %q: also_mark names itself", cam.Name)
+		}
+		if !slices.ContainsFunc(c.Cameras, func(o Camera) bool { return o.Name == m }) {
+			return fmt.Errorf("camera %q: also_mark names %q, which is not a camera here", cam.Name, m)
+		}
+	}
+	return nil
+}
+
+// MarksByNVR reports whether cam's also_mark follows the recorder's
+// detections rather than its own: mark_by, else the recorder when one is
+// heard over MQTT.
+func (cam Camera) MarksByNVR(ev *EventsConfig) bool {
+	switch cam.MarkBy {
+	case "nvr":
+		return true
+	case "camera":
+		return false
+	}
+	return ev != nil && ev.MQTT != ""
+}
+
 // FrigateSound reports whether reostream plays cam's clip from Frigate.
 func (cam Camera) FrigateSound() bool {
 	return cam.SoundFollows != "" && cam.SoundControl != "camera"
@@ -712,12 +799,12 @@ func (cam Camera) FrigateSound() bool {
 func (cam Camera) validateSound(ev *EventsConfig) error {
 	switch cam.SoundControl {
 	case "", "camera":
-	case "frigate":
+	case "frigate", "nvr":
 		if cam.SoundFollows == "" {
-			return fmt.Errorf("camera %q: sound_control = \"frigate\" needs sound_follows, the Frigate camera", cam.Name)
+			return fmt.Errorf("camera %q: sound_control = %q needs sound_follows, the recorder's camera", cam.Name, cam.SoundControl)
 		}
 	default:
-		return fmt.Errorf("camera %q: sound_control is %q; use \"frigate\" or \"camera\"", cam.Name, cam.SoundControl)
+		return fmt.Errorf("camera %q: sound_control is %q; use \"nvr\" or \"camera\"", cam.Name, cam.SoundControl)
 	}
 	if cam.SoundControl == "camera" {
 		return nil
@@ -757,12 +844,12 @@ func (cam Camera) FrigateLights() bool {
 func (cam Camera) validateLight(ev *EventsConfig) error {
 	switch cam.LightControl {
 	case "", "camera":
-	case "frigate":
+	case "frigate", "nvr":
 		if cam.LightFollows == "" {
-			return fmt.Errorf("camera %q: light_control = \"frigate\" needs light_follows, the Frigate camera", cam.Name)
+			return fmt.Errorf("camera %q: light_control = %q needs light_follows, the recorder's camera", cam.Name, cam.LightControl)
 		}
 	default:
-		return fmt.Errorf("camera %q: light_control is %q; use \"frigate\" or \"camera\"", cam.Name, cam.LightControl)
+		return fmt.Errorf("camera %q: light_control is %q; use \"nvr\" or \"camera\"", cam.Name, cam.LightControl)
 	}
 	if cam.LightControl == "camera" {
 		// Kept for switching back, not run, so nothing it needs is

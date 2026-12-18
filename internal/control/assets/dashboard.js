@@ -24,7 +24,11 @@
   // long to wait between cameras. A camera that is down must not hold the
   // rotation up.
   var FRAME_WAIT_MS = 6000;
-  var BETWEEN_MS = 250;
+  var BETWEEN_MS = 100;
+  // No tile is asked again sooner than this. With a still answered from
+  // the server's last keyframe in a few tens of milliseconds, a small
+  // fleet would otherwise go round as fast as the browser can decode.
+  var TILE_EVERY_MS = 2000;
 
   function teardown(p) {
     if (!p) return;
@@ -106,13 +110,30 @@
   // The still being taken right now, if any.
   var snapping = null;
 
+  // A tile with a fresh URL asks it first: the server's last keyframe as
+  // a one-frame stream. The same keyframe again is a 304 and costs no
+  // decode; no keyframe yet (404) falls back to the stream itself.
   function snap(t, done) {
     if (!window.mpegts || !mpegts.isSupported()) return done();
+    if (!t.fresh) return snapFrom(t, t.src, true, done);
+    var headers = t.etag ? {'If-None-Match': t.etag} : {};
+    fetch(t.fresh, {headers: headers, cache: 'no-store'}).then(function (r) {
+      if (r.status === 304) return done();
+      if (!r.ok) return snapFrom(t, t.src, true, done);
+      t.etag = r.headers.get('ETag') || '';
+      return r.blob().then(function (b) {
+        var u = URL.createObjectURL(b);
+        snapFrom(t, u, false, function () { URL.revokeObjectURL(u); done(); });
+      });
+    }).catch(function () { done(); });
+  }
+
+  function snapFrom(t, url, isLive, done) {
     var video = t.video;
     // A battery camera with no picture yet has nothing to take a still
     // from, and its live stream would wake it.
-    if (!t.src) return done();
-    var player = mpegts.createPlayer({type: 'mpegts', isLive: true, url: t.src}, window.reostreamLive);
+    if (!url) return done();
+    var player = mpegts.createPlayer({type: 'mpegts', isLive: isLive, url: url}, window.reostreamLive);
     var finished = false;
     snapping = {finish: finish};
 
@@ -153,7 +174,13 @@
       return;
     }
     var t = tiles[turn % tiles.length];
+    var wait = (t.last || 0) + TILE_EVERY_MS - Date.now();
+    if (wait > 0) {
+      setTimeout(step, wait);
+      return;
+    }
     turn++;
+    t.last = Date.now();
     snap(t, function () { setTimeout(step, BETWEEN_MS); });
   }
 
@@ -214,6 +241,8 @@
     var t = {
       container: container,
       src: container.dataset.src,
+      fresh: container.dataset.fresh || '',
+      etag: '',
       // A battery camera's still and its live stream are different URLs:
       // the still never wakes it, the live stream does.
       live: container.dataset.live || '',
@@ -285,6 +314,32 @@
       copy(btn.dataset.copy, function () { said(btn, 'copied', 'copy'); }, function () { selectURL(btn); });
     });
   });
+
+  // Uptime: the strips redrawn each minute from /fleet/uptime,
+  // one small request for the whole page, no reload.
+  function drawUptime(all) {
+    document.querySelectorAll('.camcard[data-camera]').forEach(function (card) {
+      var u = all[card.dataset.camera];
+      var wrap = card.querySelector('.uptime');
+      var strip = wrap && wrap.querySelector('.uptime-strip');
+      if (!u || !strip) return;
+      wrap.hidden = !u.Have;
+      if (!u.Have) return;
+      wrap.title = u.Title;
+      var bars = strip.children;
+      (u.Bars || []).forEach(function (b, i) {
+        var el = bars[i];
+        if (!el) { el = document.createElement('span'); strip.appendChild(el); }
+        el.className = 'ub ' + b.Class;
+        el.title = b.Title;
+      });
+    });
+  }
+  setInterval(function () {
+    if (document.hidden) return;
+    fetch(pageBase + '/fleet/uptime', {cache: 'no-store'}).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (all) { if (all) drawUptime(all); }).catch(function () {});
+  }, 60000);
 
   // The overlay switches, filled in after the page is on screen. One fetch
   // per camera, each independent: a camera that does not answer leaves its

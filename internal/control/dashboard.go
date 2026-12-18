@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // cameraGroup is one camera's line on the dashboard: every stream it
@@ -89,6 +90,8 @@ type statusCard struct {
 	// State is the camera's one pill: the worst of its streams, so a
 	// camera with one sick stream does not read as healthy.
 	State string
+	// Uptime is the last day's and week's, from the uptime book.
+	Uptime uptimeView
 }
 
 // statusCards folds the per-stream rows into one card per camera, joining
@@ -143,6 +146,9 @@ func (s *Server) statusCards(urls RecorderURLs) []statusCard {
 	out := make([]statusCard, 0, len(groups))
 	for _, g := range groups {
 		card := statusCard{Camera: g.Camera, Address: address[g.Camera], Tile: g.Tile}
+		if s.uptime != nil {
+			card.Uptime = s.uptimeFor(g.Camera, time.Now())
+		}
 		if !card.Tile.Playable {
 			card.Tile.Caption = tileCaption(battery[g.Camera], codecs[g.Camera])
 		}

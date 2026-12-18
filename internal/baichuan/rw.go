@@ -101,7 +101,7 @@ func ExplainStatus(status int16) string {
 	case 200:
 		return "accepted (200). This is not proof the camera changed anything."
 	case StatusBadRequest:
-		return "refused (400). The camera parsed the document and rejected it, usually an element name it does not know."
+		return "refused (400). The camera turned the request down: a value or element it does not take, or something it cannot do right now."
 	case StatusNotImplemented:
 		return "this model does not implement that message (405)."
 	case StatusWrongShape:

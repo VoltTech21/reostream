@@ -10,15 +10,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/VoltTech21/reostream/internal/baichuan"
 	"github.com/VoltTech21/reostream/internal/config"
 	"github.com/VoltTech21/reostream/internal/mqtt"
 )
 
-// light_follows: a camera's floodlight lit by Frigate's detections rather
-// than the camera's own. Frigate publishes every tracked object's changes
-// on <prefix>/events as {"type", "before", "after"}; the light is on while
-// any object matching the rule is in view, and for the hold after the last
-// one leaves or ends.
+// light_follows: a camera's floodlight lit by the recorder's detections
+// rather than the camera's own. They arrive as Frigate's objects (see
+// nvrfeed.go): the light is on while any object matching the rule is in
+// view, and for the hold after the last one leaves or ends.
 
 // lightStale is how long an object may go without a message before it no
 // longer holds the light on. Frigate sends an "end" for every object it
@@ -29,6 +29,13 @@ const lightStale = 10 * time.Minute
 // lightRetry spaces out attempts at a camera that refused or did not
 // answer, so a camera that is down is not dialed every tick.
 const lightRetry = 5 * time.Second
+
+// lightMotion in a rule's labels is any motion Frigate sees on the camera,
+// from <prefix>/<camera>/motion, not an object it has named. Zones do not
+// narrow it: that topic is the whole picture.
+const lightMotion = "motion"
+
+func (r lightRule) anyMotion() bool { return slices.Contains(r.Labels, lightMotion) }
 
 type lightRule struct {
 	Camera   string   // reostream's camera, whose light this is
@@ -88,6 +95,8 @@ type frigateObject struct {
 	FalsePositive bool     `json:"false_positive"`
 	Stationary    bool     `json:"stationary"`
 	CurrentZones  []string `json:"current_zones"`
+	// SubLabel is a string or [name, score]; also_mark reads it.
+	SubLabel json.RawMessage `json:"sub_label"`
 }
 
 type frigateEventMsg struct {
@@ -123,6 +132,8 @@ type lightFollower struct {
 
 	mu       sync.Mutex
 	inView   map[string]time.Time // Frigate object id -> its last matching message
+	motionOn bool                 // Frigate's motion topic is ON, for an anyMotion rule
+	motionAt time.Time            // when it last said ON
 	lastSeen time.Time            // when a matching object was last in view
 	why      string               // what last matched, for the log
 }
@@ -162,6 +173,19 @@ func (f *lightFollower) event(m frigateEventMsg, now time.Time) {
 	}
 }
 
+// motion is Frigate's ON or OFF for the whole picture.
+func (f *lightFollower) motion(on bool, now time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case on:
+		f.motionOn, f.motionAt, f.why = true, now, "motion"
+	case f.motionOn:
+		f.motionOn = false
+		f.lastSeen = now
+	}
+}
+
 // want reports whether the light should be on at now.
 func (f *lightFollower) want(now time.Time) bool {
 	f.mu.Lock()
@@ -174,7 +198,12 @@ func (f *lightFollower) want(now time.Time) bool {
 	if !f.rule.inHours(now) {
 		return false
 	}
-	if len(f.inView) > 0 {
+	// A lost OFF must not keep the light on all night, as with objects.
+	if f.motionOn && now.Sub(f.motionAt) > lightStale {
+		f.motionOn = false
+		f.lastSeen = f.motionAt
+	}
+	if len(f.inView) > 0 || f.motionOn {
 		return true
 	}
 	return !f.lastSeen.IsZero() && now.Sub(f.lastSeen) < f.rule.Hold
@@ -190,35 +219,33 @@ func (f *lightFollower) reason() string {
 // camera confirms it.
 type lightSwitch func(ctx context.Context, camera string, on bool) error
 
-// followLights listens to Frigate's events and drives each rule's light
-// until ctx ends.
-func (s *Server) followLights(ctx context.Context, mq *mqtt.Client, ev config.EventsConfig, prefix string, cams []config.Camera) {
+// followLights drives each rule's light from the recorder's detections
+// until ctx ends; the listener it returns is fed them.
+func (s *Server) followLights(ctx context.Context, mq *mqtt.Client, prefix string, cams []config.Camera) *nvrListener {
 	rules := lightRules(cams)
 	if len(rules) == 0 {
-		return
-	}
-	fp := strings.Trim(ev.FrigatePrefix, "/")
-	if fp == "" {
-		fp = "frigate"
+		return nil
 	}
 	followers := make([]*lightFollower, len(rules))
+	l := &nvrListener{}
 	for i, r := range rules {
-		followers[i] = newLightFollower(r, func() bool { return s.nights.night(r.Camera) })
-	}
-	go mqtt.Subscribe(ctx, mqtt.SubscribeOptions{
-		Addr: ev.MQTT, ClientID: motionClientID(), User: ev.MQTTUser, Pass: ev.MQTTPassword,
-		SkipRetained: true,
-		OnError:      func(err error) { log.Printf("control: light_follows: %s/events: %v", fp, err) },
-	}, []string{fp + "/events"}, func(_ string, payload []byte) {
-		var m frigateEventMsg
-		if json.Unmarshal(payload, &m) != nil {
-			return
+		followers[i] = newLightFollower(r, s.darkNow(r.Camera))
+		if r.anyMotion() && !slices.Contains(l.motionCams, r.Frigate) {
+			l.motionCams = append(l.motionCams, r.Frigate)
 		}
-		now := time.Now()
+	}
+	l.motion = func(cam string, on bool, now time.Time) {
+		for _, f := range followers {
+			if f.rule.Frigate == cam && f.rule.anyMotion() {
+				f.motion(on, now)
+			}
+		}
+	}
+	l.event = func(m frigateEventMsg, now time.Time) {
 		for _, f := range followers {
 			f.event(m, now)
 		}
-	})
+	}
 	set := func(ctx context.Context, camera string, on bool) error {
 		cam, err := s.byName(camera)
 		if err != nil {
@@ -241,13 +268,18 @@ func (s *Server) followLights(ctx context.Context, mq *mqtt.Client, ev config.Ev
 		return nil
 	}
 	for _, f := range followers {
-		log.Printf("control: %s: light follows Frigate %s (%s)", f.rule.Camera, f.rule.Frigate, describeRule(f.rule))
+		log.Printf("control: %s: light follows %s on the recorder (%s)", f.rule.Camera, f.rule.Frigate, describeRule(f.rule))
 		go runLightFollower(ctx, f, set, time.Second)
 	}
+	return l
 }
 
 func describeRule(r lightRule) string {
-	d := strings.Join(r.Labels, ", ")
+	names := slices.Clone(r.Labels)
+	if i := slices.Index(names, lightMotion); i >= 0 {
+		names[i] = "any motion"
+	}
+	d := strings.Join(names, ", ")
 	if len(r.Zones) > 0 {
 		d += " in " + strings.Join(r.Zones, ", ")
 	}
@@ -338,6 +370,43 @@ func (s *Server) nightPushed(camera string, night bool) {
 	}
 }
 
+// darkAskEvery bounds the asks darkNow makes while someone stands in view
+// in daylight, when the rule wants the light every tick.
+var darkAskEvery = 5 * time.Second
+
+// darkNow is a dark rule's question, asked of the camera (296) when Frigate
+// has someone in view rather than waited for: the Duo 3 and RLC-810A never
+// push their switch, and a read is 30-50 ms with the login. A camera that
+// does not answer falls back to what its alarm session last said.
+func (s *Server) darkNow(camera string) func() bool {
+	var at time.Time
+	var last bool
+	return func() bool {
+		if !at.IsZero() && time.Since(at) < darkAskEvery {
+			return last
+		}
+		at = time.Now()
+		last = s.nights.night(camera)
+		cam, err := s.byName(camera)
+		if err != nil {
+			return last
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+		defer cancel()
+		conn, err := s.dial(ctx, cam)
+		if err != nil {
+			return last
+		}
+		defer conn.Close()
+		doc, status, err := baichuan.ReadConfig(ctx, conn, baichuan.MsgIDThresholdGet)
+		if night, ok := baichuan.ParseDayNightStat(doc); err == nil && status == 200 && ok {
+			s.nightPushed(camera, night)
+			last = night
+		}
+		return last
+	}
+}
+
 func (b *nightBook) night(camera string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -351,6 +420,8 @@ func (b *nightBook) night(camera string) bool {
 type reportBatch struct {
 	mu      sync.Mutex
 	pending map[string][]string
+	// keep, when set, drops a fact at flush time, off the alert loop.
+	keep func(camera, fact string) bool
 }
 
 // reportWindow is how long a camera's first facts are gathered: the
@@ -374,7 +445,11 @@ func (b *reportBatch) flush(camera string) {
 	b.mu.Lock()
 	facts := b.pending[camera]
 	delete(b.pending, camera)
+	keep := b.keep
 	b.mu.Unlock()
+	if keep != nil {
+		facts = slices.DeleteFunc(facts, func(f string) bool { return !keep(camera, f) })
+	}
 	if len(facts) > 0 {
 		log.Printf("control: %s reports: %s", camera, strings.Join(facts, ", "))
 	}

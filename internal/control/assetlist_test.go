@@ -37,7 +37,7 @@ func TestOnlyTheListedAssetsAreEmbedded(t *testing.T) {
 		// hold no camera name, address, credential or config -- the
 		// projection is arithmetic on a picture the browser already has.
 		"assets/fisheye.js",
-		"assets/fisheyeview.js",
+		"assets/fisheyeview.js", "assets/frigaterule.js",
 		"assets/live.js",
 		"assets/livestatus.js",
 		"assets/README.md",

@@ -49,6 +49,7 @@
 <button type="button" data-show="name">Name</button>
 <button type="button" data-show="address">Address</button>
 <button type="button" data-show="stats">Stats</button>
+<button type="button" data-show="uptime">Uptime</button>
 </div>
 </div>
 {{end}}
@@ -72,6 +73,12 @@
 <div class="camcard-head">
 <a class="cam-name" href="{{base}}/cameras/{{$camera}}">{{$camera}}</a>
 {{if .Address}}<a class="exact camaddr" href="http://{{.Address}}" target="_blank" rel="noopener noreferrer" title="Open the camera's own page">{{.Address}}&nbsp;&#8599;</a>{{end}}
+{{/* In the name row: on Cards it wraps to a line of its own under the
+     name, in List it sits beside the address. */}}
+<div class="uptime" title="{{.Uptime.Title}}"{{if not .Uptime.Have}} hidden{{end}}>
+<span class="uptime-label">Uptime, 24h</span>
+<div class="uptime-strip" aria-label="Uptime, last 24 hours">{{range .Uptime.Bars}}<span class="ub {{.Class}}" title="{{.Title}}"></span>{{end}}</div>
+</div>
 <a class="camcard-gear" href="{{base}}/cameras/{{$camera}}/settings/image" aria-label="{{$camera}} settings" title="Settings"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
 </div>
 
@@ -129,7 +136,7 @@
   var showGroup = document.querySelector('.fleet-show');
   var hidden = (lsGet('reostream.fleetHidden', '') || '').split(',').filter(Boolean);
   function applyShow() {
-    ['name', 'address', 'stats'].forEach(function (k) {
+    ['name', 'address', 'stats', 'uptime'].forEach(function (k) {
       var off = hidden.indexOf(k) >= 0;
       fleet.classList.toggle('hide-' + k, off);
       if (showGroup) {
@@ -152,7 +159,7 @@
   // the same in every browser and on the Wall and the sidebar. Arrange
   // makes the cards draggable by mouse or finger; while it is on, nothing
   // inside a card takes a click, so a drag never opens or plays one. Done
-  // saves the new order and reloads, which brings the sidebar along.
+  // saves the new order and moves the sidebar's entries to match.
   function cards() { return Array.prototype.slice.call(fleet.querySelectorAll('.camcard')); }
   function currentOrder() { return cards().map(function (c) { return c.dataset.camera; }).join(','); }
 
@@ -168,7 +175,17 @@
       fetch('{{base}}/fleet/order', { method: 'POST', body: new URLSearchParams({ order: currentOrder() }) })
         .then(function (r) {
           if (!r.ok) return r.text().then(function (t) { throw new Error(t); });
-          location.reload();
+          // Moving the sidebar's entries rather than reloading keeps every
+          // tile's picture and stream playing.
+          var rail = document.querySelector('.sidebar ul.cameras');
+          if (rail) currentOrder().split(',').forEach(function (n) {
+            var a = rail.querySelector('a[data-rail="' + CSS.escape(n) + '"]');
+            if (a) rail.appendChild(a.parentNode);
+          });
+          arrange.disabled = false;
+          fleet.classList.remove('arranging');
+          arrange.setAttribute('aria-pressed', 'false');
+          arrange.textContent = 'Arrange';
         })
         .catch(function (e) {
           arrange.disabled = false;
@@ -234,7 +251,7 @@
 {{end}}
 
 {{define "cameravideo"}}
-{{if .Tile.Battery}}<div class="cam-video" data-src="{{at (.Tile.Still)}}" data-live="{{at (.Tile.URL)}}" data-battery="1">{{else}}<div class="cam-video"{{if .Tile.Playable}} data-src="{{at (.Tile.URL)}}" data-autoplay="1"{{if .Tile.ExternURL}} data-extern="{{at (.Tile.ExternURL)}}"{{end}}{{end}}>{{end}}
+{{if .Tile.Battery}}<div class="cam-video" data-src="{{at (.Tile.Still)}}" data-live="{{at (.Tile.URL)}}" data-battery="1">{{else}}<div class="cam-video"{{if .Tile.Playable}} data-src="{{at (.Tile.URL)}}"{{with .Tile.Fresh}} data-fresh="{{at .}}"{{end}} data-autoplay="1"{{if .Tile.ExternURL}} data-extern="{{at (.Tile.ExternURL)}}"{{end}}{{end}}>{{end}}
 {{/* Filled by dashboard.js, which decodes one frame in the browser and
      draws it here. It starts empty rather than pointing at the keyframe
      endpoint: that endpoint serves the raw elementary stream, which no

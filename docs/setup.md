@@ -275,7 +275,9 @@ streams = ["main", "sub"]
 
 The Setup page's search does this for you: it finds the NVR or Home Hub, lists the cameras
 on it by channel, and adds the ones you tick under the recorder's login. The blocks above
-are the same thing written by hand.
+are the same thing written by hand. Searching again later lists the NVR's channels with
+the ones already added marked, so a camera paired to it afterwards can be added the same
+way.
 
 A camera the search also finds on its own address is offered there unticked, with a
 note naming its channel on the NVR, so each camera is added once. Through the NVR is the
@@ -359,7 +361,7 @@ open unless you give them a login (see [A login for the streams](#a-login-for-th
 so you can also firewall them separately.
 
 It shows each stream's state, plays it live, edits the config, tails the log, and has a
-page per camera with Live, Recordings and Settings tabs. Settings > Connect to NVR writes
+page per camera with Live, Recordings and Settings tabs. Settings > Integrations > Recorders writes
 the stream URLs for Frigate, go2rtc, Blue Iris or Home Assistant, and can merge them into
 a Frigate config you paste in, keeping its comments. Writes are labeled by how
 sure we are they work (proven, unverified, known inert, unsafe), and a 200 from the
@@ -468,7 +470,7 @@ password = "$REOSTREAM_STREAM_PASSWORD"
 Restart after changing it. Set both or neither; `$NAME` is read from the environment like
 the other passwords. Recorders then need it in the URL:
 `rtsp://frigate:password@host:8561/driveway` or `http://frigate:password@host:8560/driveway.ts`.
-Settings > Connect to NVR and each camera's Copy URL list put it in for you, and the
+Settings > Integrations > Recorders and each camera's Stream addresses (on its Encoding page) put it in for you, and the
 Frigate config updater writes it into the config you paste. A password of letters and
 digits saves escaping it in URLs.
 
@@ -604,7 +606,7 @@ keep_days = 14
 ## Alerts
 
 The cameras' own detections (motion, person, vehicle, animal) are relayed as they happen.
-Set it up under Settings > Events, or in the config:
+Set it up under Settings > Integrations > Home Assistant, or in the config:
 
 ```toml
 [events]
@@ -622,7 +624,7 @@ clips it uploads; see Battery cameras below.
 ### Home Assistant devices
 
 With `ha_discovery = true` under `[events]` (or **Add the cameras to Home Assistant** under
-Settings > Events), each camera appears in Home Assistant as a device by itself, through
+Settings > Integrations > Home Assistant), each camera appears in Home Assistant as a device by itself, through
 MQTT discovery, on the broker Home Assistant uses:
 
 - a wired camera: Motion, Person, Vehicle and Animal binary sensors, and Face, Other object
@@ -644,7 +646,53 @@ GitHub's latest release four times a day, the only call reostream makes to the i
 `update_check = false` under `[events]` (or unticking **Show new reostream versions in Home
 Assistant**) stops that; the entity then shows only the installed version.
 
-### A floodlight lit by Frigate (`light_follows`)
+### Your NVR (`nvr`)
+
+The floodlight, sound and mark rules below can follow your NVR's detections instead of
+the camera's own. Pick the NVR under Settings > Integrations > **NVR**; it is heard over
+the MQTT broker set on the Home Assistant tab.
+
+- **Frigate** (the default) is heard on its own topics, with each object's label and zone,
+  and the rule forms list its cameras, labels and zones.
+- **Blue Iris**, **Home Assistant** or **Other** are heard on one topic with `{camera}` in
+  it, by default `BlueIris/{camera}/alert` for Blue Iris and `nvr/{camera}/alert` for the
+  rest. The payload is ON or OFF, a label (`person`), labels with scores as Blue Iris's
+  `&MEMO` gives them (`person:87%,car:61%`), or JSON with `"on"` and `"label"`. An alert
+  that names nothing counts as "any alert". In Blue Iris: camera settings, Alerts, On
+  alert, an MQTT action with topic `BlueIris/&CAM/alert` and payload `&MEMO`, and On reset
+  the same topic with `OFF`. An NVR that never sends OFF for a camera has each alert count
+  for a minute.
+
+```toml
+[events]
+mqtt = "192.168.1.10:1883"
+nvr = "blueiris"
+# nvr_topic = "BlueIris/{camera}/alert"   # the default for Blue Iris
+```
+
+Zones are Frigate's alone; a rule on another NVR is anywhere in the picture.
+
+### Also mark other cameras (`also_mark`)
+
+When one camera detects something, mark others for as long as it lasts: each marked camera
+gets `<prefix>/<camera>/marked` ON over MQTT (OFF when it ends), an event with
+`"kind": "marked"` and `"from"` on `<prefix>/<camera>/event` and the webhooks, and, with the
+Frigate address set, a Frigate event on it labelled "from <camera>" with its recording.
+Nothing is written to any camera. Set it in the table on the NVR tab, or:
+
+```toml
+[[camera]]
+name = "driveway"
+# ...
+also_mark = ["backyard", "side_gate"]
+# mark_by = "nvr"     # whose detections mark: "nvr" (the default with MQTT set) or "camera"
+```
+
+By the camera, plain motion does not mark; people, vehicles, animals and the rest do. A
+camera that is being marked, or was in the last 10 seconds, does not pass it on, so two
+cameras can mark each other without the marks going round for ever.
+
+### A floodlight lit by your NVR (`light_follows`)
 
 A camera's own detection lights its floodlight for whatever it thinks it saw, which on a
 parking lot can be every car on the road. With `light_follows`, Frigate decides instead:
@@ -655,7 +703,7 @@ while a matching object is in view, then puts it out a while after the last one 
 [[camera]]
 name = "pano"
 # ...
-light_follows = "yard"         # the Frigate camera whose detections light it
+light_follows = "yard"         # the NVR's camera whose detections light it
 light_zones = ["driveway", "porch"]  # only in these Frigate zones; leave out for anywhere
 # light_labels = ["person"]            # the default
 # light_hold = 60                      # seconds after the last one leaves; the default
@@ -666,7 +714,8 @@ It needs `mqtt` under `[events]`, and Frigate publishing to that broker. If Frig
 `topic_prefix` is not `frigate`, set `frigate_prefix` under `[events]` to match.
 
 The camera's page has a switch for this under Lights, **Floodlight controlled by**: camera
-or Frigate, with the Frigate camera, zones, hold and hours. It writes these lines and sets
+or NVR, with the NVR's camera, what it sees, zones (Frigate), hold and hours. Picking one
+saves nothing until **Save**. It writes these lines and sets
 the camera's own trigger together: off for Frigate, on motion for the camera, so the two
 never both drive it. Handing it back to the camera keeps the lines with
 `light_control = "camera"`, ready to switch back. Editing the file by hand instead, set the
@@ -684,7 +733,7 @@ gone, even if the camera calls its lit picture day.
 A time window such as `"17:00-07:00"` is on reostream's own clock. In Docker that is UTC
 unless the container has `TZ` set, for example `-e TZ=America/Chicago`.
 
-### A sound played on Frigate's detections (`sound_follows`)
+### A sound played on your NVR's detections (`sound_follows`)
 
 A camera with a speaker can play a clip of your own when Frigate sees someone, instead of
 its siren on its own detection. reostream plays the clip over two-way talk, so it is not held
@@ -692,14 +741,14 @@ to the siren's 10 seconds or to the one sound the camera stores.
 
 On the camera's Audio page, upload the clip under **Clip** (any audio file, up to 30
 seconds) and try it with **Play on camera**. Then under **Sound on detection** choose
-Frigate, with the Frigate camera, zones and hours; that writes these lines and turns the
+NVR, with the NVR's camera, what it sees, zones (Frigate) and hours; that writes these lines and turns the
 camera's own siren on detection off:
 
 ```toml
 [[camera]]
 name = "pano"
 # ...
-sound_follows = "yard"  # the Frigate camera whose detections play it
+sound_follows = "yard"  # the NVR's camera whose detections play it
 sound_zones = ["driveway"]   # leave out for anywhere
 # sound_labels = ["person"]     # the default
 # sound_cooldown = 60           # least seconds between two plays; the default
@@ -713,10 +762,12 @@ hands it back to the camera's siren and keeps the lines with `sound_control = "c
 
 ### Quick replies and the doorbell's auto reply
 
-On a camera with a speaker, the Audio page keeps **Quick replies**: named clips of up to 30
+On a doorbell, the Audio page keeps **Quick replies**: named clips of up to 30
 seconds ("Be right there", "Leave it at the door"). Each one is a button beside Talk on the
 Live tab, played through the speaker at a press. They are kept by reostream, beside the
-config in `sounds/<camera>/replies/`, so a camera's own storage is not involved.
+config in `sounds/<camera>/replies/`, so a camera's own storage is not involved. A camera
+counts as a doorbell when it says so (its support block's doorbellVersion), once it has been
+pressed, or when it already has an auto reply set.
 
 **Doorbell auto reply** plays one of them when the doorbell button is pressed and nobody
 talks back within the wait: from the page, the RTSP back channel or the Home app all count
@@ -732,7 +783,7 @@ reply_wait = 10   # seconds; 0 plays it at once
 
 ### Webhooks
 
-Under Settings > Events, **Webhooks** takes one URL per line. Every camera event is POSTed to
+Under Settings > Integrations > Webhooks, one URL per line. Every camera event is POSTed to
 each as JSON, the same body as the MQTT `event` topic:
 
 ```json
@@ -748,6 +799,11 @@ webhooks = ["http://192.168.1.10:5678/webhook/cameras"]
 webhook_kinds = ["person", "visitor"]
 # webhook_ends = true
 ```
+
+A Discord webhook (`https://discord.com/api/webhooks/...`) is sent a line of text in Discord's
+own shape instead ("front_door: person at 18:02:03"), since Discord refuses the JSON above.
+So is ntfy: `https://ntfy.sh/<topic>`, or your own ntfy server written as
+`ntfy+http://192.168.1.5/<topic>`.
 
 ## Frigate PTZ and autotracking (ONVIF)
 
@@ -807,7 +863,7 @@ Frigate never wakes the camera just to list them.
 ## Apple Home (HomeKit)
 
 reostream can put the cameras in Apple's Home app itself, with no Homebridge or go2rtc in
-between. Turn it on under Settings > HomeKit, or in the config:
+between. Turn it on under Settings > Integrations > HomeKit, or in the config:
 
 ```toml
 [homekit]
@@ -828,7 +884,7 @@ Each camera has:
   video is passed through as the camera sends it: the Home app asks for a size and
   bitrate, and the sub stream goes as it is, which is what a phone screen needs and stays
   smooth when you watch from away through a home hub. For a sharper picture, tick the
-  camera under **Live view** on Settings > HomeKit (`homekit_main = true` in its
+  camera under **Live view** on Settings > Integrations > HomeKit (`homekit_main = true` in its
   `[[camera]]` block) and it sends its main stream instead, at several times the bitrate;
   an H.265 main stream still falls back to the sub stream. The sound is turned into Opus,
   which HomeKit needs, inside reostream.
@@ -865,7 +921,7 @@ Limits:
 - **Sound and talk** need the bridge added after v0.2.14. A Home app that added the
   cameras under v0.2.14 keeps the setup it saw then: no talk button, and it asks for a kind
   of sound reostream does not make, which the log says. Remove the bridge in the Home app
-  and add it again (Settings > HomeKit shows the code).
+  and add it again (Settings > Integrations > HomeKit shows the code).
 - **No recording** to iCloud (HomeKit Secure Video).
 - **Battery cameras are left out,** so the Home app never wakes them.
 - **Battery cameras behind a Home Hub** have video and pictures, but no motion sensor
@@ -876,7 +932,7 @@ rest of the data directory, or the Home app has to pair again.
 
 ### Starting over
 
-**Reset pairing** under Settings > HomeKit forgets every paired Home app and gives the
+**Reset pairing** under Settings > Integrations > HomeKit forgets every paired Home app and gives the
 bridge a new identity. Use it when the home was deleted, or the bridge shows **No
 Response** and will not come back. Remove the old bridge in the Home app (its settings,
 **Remove Bridge**), then add it again with the same code. Rooms and names are set up again

@@ -24,7 +24,15 @@
     // recorded is the last recording, an AudioBuffer; a file chosen after
     // it replaces it, as a new recording replaces the file.
     var recorded = null;
-    function ready() { up.disabled = !(recorded || file.files.length); }
+    // With a recording or a file waiting, Play on camera plays that one
+    // (over talk, nothing saved), so it can be heard from the camera before
+    // Upload replaces anything. With none, it plays what the camera has.
+    var testLabel = test ? test.textContent : '';
+    function pending() { return !!(recorded || file.files.length); }
+    function ready() {
+      up.disabled = !pending();
+      if (test) test.textContent = pending() ? 'Play this one on camera' : testLabel;
+    }
     file.addEventListener('change', function () {
       recorded = null;
       if (listen) listen.hidden = true;
@@ -67,6 +75,8 @@
         });
       }).then(function (r) { return r.json(); }).then(function (j) {
         say(j.ok ? 'Done: ' + j.detail + '.' : 'Not saved: ' + j.detail);
+        // Saved: Play on camera goes back to playing what the camera has.
+        if (j.ok) { recorded = null; file.value = ''; if (listen) listen.hidden = true; }
         if (j.ok && nameBox) location.reload();
       }).catch(function (e) {
         say('Could not read that as audio (' + e + ').');
@@ -134,7 +144,26 @@
         src.start(0);
       });
     }
+    function chosen() {
+      if (recorded) return Promise.resolve(recorded);
+      return file.files[0].arrayBuffer().then(function (buf) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        return new AC().decodeAudioData(buf);
+      });
+    }
     if (test) test.addEventListener('click', function () {
+      if (pending()) {
+        if (!confirm('Play this sound out loud on the camera? It is not saved, and the ' + (sec.dataset.upload ? 'saved clip' : 'siren') + ' stays as it is.')) return;
+        say('Playing on the camera...');
+        chosen().then(toPCM).then(function (pcm) {
+          return fetch(pageBase + '/cameras/' + encodeURIComponent(cam) + '/sound/preview', {
+            method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: pcm.buffer
+          });
+        }).then(function (r) { return r.json(); }).then(function (j) {
+          say(j.ok ? 'Played on the camera, at the talk volume. Not saved: Upload to keep it.' : 'Could not play: ' + j.detail);
+        }).catch(function (e) { say('Could not play (' + e + ').'); });
+        return;
+      }
       if (!confirm(ask)) return;
       fetch(pageBase + '/cameras/' + encodeURIComponent(cam) + '/' + testPath, { method: 'POST' })
         .then(function (r) { return r.json(); })

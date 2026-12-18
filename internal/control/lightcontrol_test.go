@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,7 +70,8 @@ func TestLightControlSwitchesBothHalves(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	resp := postForm(t, flashBrowser(t), ts.URL+"/cameras/pano/floodlight/control", url.Values{
-		"by": {"frigate"}, "frigate_camera": {"yard"}, "zones": {"driveway, porch"}, "hold": {""}, "hours": {"dark"}})
+		"by": {"frigate"}, "frigate_camera": {"yard"}, "zones": {"driveway, porch"}, "hold": {""}, "when": {"dark"},
+		"labels": {"car", "person", "motion"}})
 	if resp.StatusCode != http.StatusSeeOther {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status %d: %s", resp.StatusCode, b)
@@ -79,7 +81,8 @@ func TestLightControlSwitchesBothHalves(t *testing.T) {
 		t.Fatalf("to frigate: %+v", banner)
 	}
 	cam := rawCamera(t, path, "pano")
-	if !cam.FrigateLights() || cam.LightFollows != "yard" || len(cam.LightZones) != 2 || cam.LightHours != "dark" || cam.Password != "$CAM_PW" {
+	if !cam.FrigateLights() || cam.LightFollows != "yard" || len(cam.LightZones) != 2 || cam.LightHours != "dark" || cam.Password != "$CAM_PW" ||
+		!slices.Equal(cam.LightLabels, []string{"car", "person", "motion"}) {
 		t.Fatalf("config after frigate: %+v", cam)
 	}
 	mu.Lock()
@@ -94,7 +97,7 @@ func TestLightControlSwitchesBothHalves(t *testing.T) {
 		t.Fatalf("to camera: %+v", banner)
 	}
 	cam = rawCamera(t, path, "pano")
-	if cam.FrigateLights() || cam.LightControl != "camera" || cam.LightFollows != "yard" || len(cam.LightZones) != 2 {
+	if cam.FrigateLights() || cam.LightControl != "camera" || cam.LightFollows != "yard" || len(cam.LightZones) != 2 || len(cam.LightLabels) != 3 {
 		t.Fatalf("config after camera should keep the rule, paused: %+v", cam)
 	}
 	if len(lightRules([]config.Camera{cam})) != 0 {

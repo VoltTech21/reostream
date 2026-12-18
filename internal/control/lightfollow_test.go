@@ -321,3 +321,52 @@ func TestFirstReportsAreOneLine(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestLightFollowerAnyMotion(t *testing.T) {
+	r := panoRule()
+	r.Labels = []string{lightMotion}
+	f := newLightFollower(r, nil)
+	t0 := time.Date(2026, 12, 8, 18, 0, 0, 0, time.Local)
+	f.event(msg("new", obj("a", "person", "driveway")), t0)
+	if f.want(t0) {
+		t.Fatal("a person lit a motion-only rule")
+	}
+	f.motion(true, t0)
+	if !f.want(t0.Add(time.Second)) || f.reason() != "motion" {
+		t.Fatalf("motion ON did not light it (reason %q)", f.reason())
+	}
+	f.motion(false, t0.Add(10*time.Second))
+	if !f.want(t0.Add(69 * time.Second)) {
+		t.Fatal("went out inside the hold after motion OFF")
+	}
+	if f.want(t0.Add(71 * time.Second)) {
+		t.Fatal("still on after the hold")
+	}
+	// An ON whose OFF was lost goes stale like an object's lost end.
+	f.motion(true, t0.Add(time.Hour))
+	if f.want(t0.Add(time.Hour + lightStale + r.Hold + time.Second)) {
+		t.Fatal("a lost OFF kept the light on")
+	}
+	if got := describeRule(r); !strings.HasPrefix(got, "any motion") {
+		t.Fatalf("describe %q", got)
+	}
+}
+
+func TestLightLabelChoices(t *testing.T) {
+	got := lightLabelChoices([]string{"bus", "car", "person"}, nil, true)
+	var names []string
+	for _, c := range got {
+		names = append(names, c.Name)
+		if c.Checked != (c.Value == "person") {
+			t.Fatalf("an empty rule should tick person alone: %+v", got)
+		}
+	}
+	if strings.Join(names, ",") != "bus,car,person,any motion" {
+		t.Fatalf("choices %v", names)
+	}
+	// A label the rule names that Frigate has no snapshot of stays offered.
+	got = lightLabelChoices(nil, []string{"dog", lightMotion}, true)
+	if len(got) != 3 || got[0].Value != "dog" || !got[0].Checked || got[1].Checked || !got[2].Checked {
+		t.Fatalf("choices %+v", got)
+	}
+}

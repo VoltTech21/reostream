@@ -99,6 +99,9 @@ type SupportChannel struct {
 	// IPCAudioTalk is, on a recorder, whether the camera on this channel
 	// has a speaker; see CanTalkOn.
 	IPCAudioTalk int `xml:"ipcAudioTalk"`
+	// DoorbellVersion is nonzero on a doorbell; 0 on every channel of the
+	// NVR capture and on the fisheye and pano.
+	DoorbellVersion int `xml:"doorbellVersion"`
 }
 
 // ParseSupport reads a Support reply.
@@ -155,6 +158,12 @@ func (s Support) Channel(id int) (SupportChannel, bool) {
 		}
 	}
 	return SupportChannel{}, false
+}
+
+// IsDoorbell reports whether the camera on channel says it is a doorbell.
+func (s Support) IsDoorbell(channel int) bool {
+	c, ok := s.Channel(channel)
+	return ok && c.DoorbellVersion != 0
 }
 
 // HasPTZ reports whether the camera has motors. ptzMode reads "none" on every

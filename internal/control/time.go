@@ -501,7 +501,11 @@ func applyEveryCamera(r *http.Request) bool {
 // URL: they name cameras, and values on this project do not reach URLs.
 func (s *Server) redirectFleetResults(w http.ResponseWriter, r *http.Request, cam Camera, target string, results []FleetResult) {
 	s.setFleetFlash(w, r, FleetFlash{Target: target, Results: results})
-	http.Redirect(w, r, "/cameras/"+url.PathEscape(cam.Name)+"/time", http.StatusSeeOther)
+	if fromFleet(r) {
+		http.Redirect(w, r, "/settings/time", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }
 
 // serveApplyTime is the NTP form's POST: setNTP against this camera, or,
@@ -561,7 +565,7 @@ func (s *Server) serveApplyTime(w http.ResponseWriter, r *http.Request) {
 		flash.UndoHidden = hidden
 	}
 	s.setFlash(w, r, flash)
-	http.Redirect(w, r, "/cameras/"+url.PathEscape(cam.Name)+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }
 
 // serveApplyTimezone is the timezone form's POST: setTimeZone against this
@@ -608,5 +612,5 @@ func (s *Server) serveApplyTimezone(w http.ResponseWriter, r *http.Request) {
 	// ("timezone -28800"), not a resubmittable field, and the previous
 	// value is back in the form on the page the operator lands on.
 	s.setFlash(w, r, flashFor(cam.Name+": timezone", result))
-	http.Redirect(w, r, "/cameras/"+url.PathEscape(cam.Name)+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }

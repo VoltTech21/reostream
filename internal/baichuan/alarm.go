@@ -145,5 +145,28 @@ func ParseDayNight(doc []byte) (list []DayNight, ok bool) {
 	return list, true
 }
 
+// ParseDayNightStat reads the mode a camera is in now from its day and
+// night threshold reply (296): <stat>night</stat> or <stat>day</stat>
+// beside the threshold setting. Only some cameras push a DayNightEventList
+// when they switch (the fisheye, whose Support item has <report>1</report>);
+// the Duo 3 and RLC-810A never do, but all three answer 296 with the mode,
+// and it follows the switch to within the 2 s it was polled at, lights on
+// and off in a room and covered by hand (12-08).
+func ParseDayNightStat(doc []byte) (night, ok bool) {
+	var d struct {
+		Stat string `xml:"DayNightThreshold>stat"`
+	}
+	if xml.Unmarshal(doc, &d) != nil {
+		return false, false
+	}
+	switch strings.ToLower(strings.TrimSpace(d.Stat)) {
+	case "night":
+		return true, true
+	case "day":
+		return false, true
+	}
+	return false, false
+}
+
 // IsAlarmEvent reports whether a message is an alarm push.
 func IsAlarmEvent(m Message) bool { return m.Header.MsgID == msgAlarmEvent }

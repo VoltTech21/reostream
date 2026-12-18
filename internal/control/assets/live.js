@@ -31,6 +31,17 @@
     });
   });
 
+  // The stream addresses (Encoding page; Copy URL left the Live tab 12-08).
+  document.querySelectorAll('.live-url').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var done = b.querySelector('.live-url-done');
+      copy(b.dataset.copy, function (ok) {
+        done.textContent = ok ? 'copied' : 'copy failed';
+        setTimeout(function () { done.textContent = 'copy'; }, 1400);
+      });
+    });
+  });
+
   // Pan and tilt: hold an arrow (or a zoom button) to move, let go to stop. A stop is sent on
   // every way a hold can end, because a move runs until the camera hears one.
   var ptz = document.querySelector('.ptz-card');
@@ -135,8 +146,6 @@
   var noteEl = document.getElementById('live-note');
   var snapBtn = document.getElementById('live-snap');
   var fullBtn = document.getElementById('live-full');
-  var copyBtn = document.getElementById('live-copy');
-  var urls = document.getElementById('live-urls');
   var opts = Array.prototype.slice.call(document.querySelectorAll('.live-streams .seg-opt'));
   var player = null, current = null;
   var key = 'reostream.liveStream.' + box.dataset.camera;
@@ -241,6 +250,16 @@
   // full screen, where the CSS turn does not apply, so a turned stream
   // there has no fullscreen button.
   var turned = 0;
+  // The player takes the stream's own shape, so a 4:1 panoramic is not a
+  // strip in a 16:9 box of black. style.css caps it at the window height.
+  video.addEventListener('loadedmetadata', function () {
+    var w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h) return;
+    if (turned === 90 || turned === 270) { var x = w; w = h; h = x; }
+    var r = Math.min(4, Math.max(0.5, w / h));
+    // On the column, so the toolbar under the picture takes its width too.
+    (box.closest('.live-main') || box).style.setProperty('--ar', r.toFixed(4));
+  });
   function turn(deg) {
     turned = reostreamTurn(box, video, deg);
     fullBtn.hidden = !!turned && !box.requestFullscreen && !box.webkitRequestFullscreen;
@@ -332,20 +351,6 @@
     a.click();
   });
 
-  // Copy URL: every address for this camera, pick one.
-  copyBtn.addEventListener('click', function () {
-    urls.hidden = !urls.hidden;
-    copyBtn.setAttribute('aria-expanded', urls.hidden ? 'false' : 'true');
-  });
-  urls.querySelectorAll('.live-url').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var done = b.querySelector('.live-url-done');
-      copy(b.dataset.copy, function (ok) {
-        done.textContent = ok ? 'copied' : 'copy failed';
-        setTimeout(function () { done.textContent = 'copy'; }, 1400);
-      });
-    });
-  });
 
   // Floodlight: on, or back to what it was doing before (off, motion or
   // schedule).

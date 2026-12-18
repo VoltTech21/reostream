@@ -143,7 +143,7 @@ func (s *Server) serveRename(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		back = "/cameras/" + url.PathEscape(slug) + "/settings/image"
-		notes = append([]string{fmt.Sprintf("its stream URLs are now …/%s, so update Frigate (Settings > Connect to NVR shows the new config)", slug)}, notes...)
+		notes = append([]string{fmt.Sprintf("its stream URLs are now …/%s, so update Frigate (Settings > Integrations > Recorders shows the new config)", slug)}, notes...)
 	}
 
 	msg := fmt.Sprintf("Renamed to %s.", display)

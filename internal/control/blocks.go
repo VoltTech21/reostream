@@ -256,7 +256,7 @@ var pairTitles = map[string]string{
 	"dst get":                   "Daylight saving",
 	"wifi info get":             "Wi-Fi",
 	"get auto update":           "Automatic firmware updates",
-	"led get":                   "Status LED",
+	"led get":                   "Infrared and status lights",
 	"email task get":            "Email schedule",
 	"push task get":             "Push notification schedule",
 	"get auto focus cfg":        "Autofocus",

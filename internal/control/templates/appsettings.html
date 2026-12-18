@@ -15,13 +15,25 @@
 <li><a href="{{base}}/password"{{if eq . "password"}} aria-current="page"{{end}}>Password</a></li>
 <li><a href="{{base}}/config"{{if eq . "config"}} aria-current="page"{{end}}>Config file</a></li>
 <li><a href="{{base}}/cameras"{{if eq . "cameras"}} aria-current="page"{{end}}>Camera list</a></li>
-<li><a href="{{base}}/settings/nvr"{{if eq . "nvr"}} aria-current="page"{{end}}>Connect to NVR</a></li>
-<li><a href="{{base}}/settings/events"{{if eq . "events"}} aria-current="page"{{end}}>Events</a></li>
-<li><a href="{{base}}/settings/homekit"{{if eq . "homekit"}} aria-current="page"{{end}}>HomeKit</a></li>
+<li><a href="{{base}}/settings/time"{{if eq . "time"}} aria-current="page"{{end}}>Date and time</a></li>
+<li><a href="{{base}}/settings/integrations"{{if integration .}} aria-current="page"{{end}}>Integrations</a></li>
 <li><a href="{{base}}/settings/about"{{if eq . "about"}} aria-current="page"{{end}}>About</a></li>
 </ul>
 </nav>
 <div class="cam-pane">
+{{end}}
+{{/* Integrations: everything reostream connects to, one tab each. Each
+     tab keeps its own page and its own Save, which changes only that
+     tab's fields. The argument is the current tab's id. */}}
+{{define "integrations-tabs"}}
+<nav class="tabs int-tabs" aria-label="Integrations">
+<a href="{{base}}/settings/nvr"{{if eq . "nvr"}} aria-current="page"{{end}}>Recorders</a>
+<a href="{{base}}/settings/integrations/ha"{{if eq . "ha"}} aria-current="page"{{end}}>Home Assistant</a>
+<a href="{{base}}/settings/homekit"{{if eq . "homekit"}} aria-current="page"{{end}}>HomeKit</a>
+<a href="{{base}}/settings/integrations/frigate"{{if eq . "frigate"}} aria-current="page"{{end}}>NVR</a>
+<a href="{{base}}/settings/integrations/webhooks"{{if eq . "webhooks"}} aria-current="page"{{end}}>Webhooks</a>
+<a href="{{base}}/settings/integrations/recent"{{if eq . "recent"}} aria-current="page"{{end}}>Recent events</a>
+</nav>
 {{end}}
 {{define "appsettings-close"}}
 </div>

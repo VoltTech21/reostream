@@ -167,6 +167,9 @@ func (s *Server) readSchedule(ctx context.Context, conn *baichuan.Conn, page *ca
 	if !ok {
 		return
 	}
+	if cat == "audio" && !page.HasSiren {
+		return
+	}
 	pair, ok := pairForName(sb.Block)
 	if !ok {
 		return

@@ -163,6 +163,9 @@ type RecorderCam struct {
 	Channel int
 	Name    string
 	Online  bool
+	// Added is set by the search when the config already has this
+	// channel, so the page shows it without a box to add it twice.
+	Added bool
 }
 
 // recorderCams asks an NVR or Home Hub, over its HTTP API, which channels

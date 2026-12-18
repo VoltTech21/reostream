@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -191,7 +192,8 @@ type Group struct {
 	// and used as the confirmation prompt every one of its forms asks
 	// through before it submits. Empty for a group like Picture and OSD,
 	// where nothing switches anything a person or a camera can see happen;
-	// set for Lights and IR, where every field is an emitter.
+	// set for Lights and IR, where every field is an emitter. Asking first
+	// says nothing about the stream: it does not change the save dot.
 	ConfirmReason string
 	// InterruptsStream tags the heading of a group whose write makes the
 	// camera rebuild its pipeline. Blurb is the one plain line under it.
@@ -212,6 +214,10 @@ type Group struct {
 	// has no FTP (Support.LacksFTP). Those builds answer every FTP request
 	// with 400, which the page would otherwise show as a refused read.
 	NeedsFTP bool
+	// NeedsSiren hides the group on a camera whose Support block says it
+	// has no siren (audioAlarm 0). The RLC-810As answer the audio alarm
+	// block anyway, with a switch that sounds nothing.
+	NeedsSiren bool
 	// Untested marks a group whose fields were read off a real camera but
 	// whose writes nobody has yet watched take effect on one. It shows as
 	// the hollow dot, the redesign's fourth tier.
@@ -230,7 +236,7 @@ func (g Group) Tier() string {
 		return "untested"
 	case g.Reboots:
 		return "reboot"
-	case g.InterruptsStream || g.ConfirmReason != "":
+	case g.InterruptsStream:
 		return "interruption"
 	default:
 		return "instant"
@@ -451,12 +457,14 @@ func curatedGroups() []Group {
 		// leave as the camera has it. Passwords are left out on purpose:
 		// a save reports the value it wrote, and a password must not be
 		// put on screen.
+		// FTP, email and push: each field written and put back on the
+		// fisheye on 2026-12-08 while both its streams were watched. No
+		// frame gap over 0.16 s and no reconnect, so instant.
 		{
 			Title:    "FTP upload",
 			NeedsFTP: true,
 			Blocks:   []string{"ftp task get"},
 			Blurb:    "Sends clips and pictures on detection.",
-			Untested: true,
 			Fields: []Field{
 				{Label: "Upload to FTP", XPath: "FtpTask/enable", Kind: "toggle", Slug: "ftp-enable", Help: "Uploads on detection, on the schedule set in the Reolink app."},
 			},
@@ -466,7 +474,6 @@ func curatedGroups() []Group {
 			NeedsFTP: true,
 			Blocks:   []string{"ftp cfg get"},
 			Blurb:    "Set the password in the Reolink app.",
-			Untested: true,
 			Fields: []Field{
 				{Label: "Server", XPath: "Ftp/server", Kind: "text", Slug: "ftp-server"},
 				{Label: "Port", XPath: "Ftp/port", Kind: "text", Slug: "ftp-port"},
@@ -476,27 +483,25 @@ func curatedGroups() []Group {
 			},
 		},
 		{
-			Title:    "Email alerts",
-			Blocks:   []string{"email task get"},
-			Blurb:    "Emails on detection.",
-			Untested: true,
+			Title:  "Email alerts",
+			Blocks: []string{"email task get"},
+			Blurb:  "Emails on detection.",
 			Fields: []Field{
 				{Label: "Send email alerts", XPath: "EmailTask/enable", Kind: "toggle", Slug: "email-enable", Help: "Emails on detection, on the schedule set in the Reolink app."},
 			},
 		},
 		{
-			Title:    "Email server",
-			Blocks:   []string{"email cfg get"},
-			Blurb:    "Set the password in the Reolink app.",
-			Untested: true,
+			Title:  "Email server",
+			Blocks: []string{"email cfg get"},
+			Blurb:  "Set the password in the Reolink app.",
 			Fields: []Field{
 				{Label: "SMTP server", XPath: "Email/smtpServer", Kind: "text", Slug: "email-server"},
 				{Label: "SMTP port", XPath: "Email/smtpPort", Kind: "text", Slug: "email-port"},
 				{Label: "Use SSL", XPath: "Email/ssl", Kind: "toggle", Slug: "email-ssl"},
 				{Label: "Sender address", XPath: "Email/userName", Kind: "text", Slug: "email-user"},
-				{Label: "Recipient 1", XPath: "Email/address1", Kind: "text", Slug: "email-to1"},
-				{Label: "Recipient 2", XPath: "Email/address2", Kind: "text", Slug: "email-to2"},
-				{Label: "Recipient 3", XPath: "Email/address3", Kind: "text", Slug: "email-to3"},
+				{Label: "Recipient 1", XPath: "Email/address1", Kind: "text", Slug: "email-to1", Help: "The camera shows a saved address with its middle hidden. Saving another field keeps it as it is."},
+				{Label: "Recipient 2", XPath: "Email/address2", Kind: "text", Slug: "email-to2", Help: "The camera shows a saved address with its middle hidden. Saving another field keeps it as it is."},
+				{Label: "Recipient 3", XPath: "Email/address3", Kind: "text", Slug: "email-to3", Help: "The camera shows a saved address with its middle hidden. Saving another field keeps it as it is."},
 				// attachmentType is what the camera goes by; the older
 				// attachment toggle beside it is ignored on an RLC-810A
 				// (click test, 10-27), and missing altogether with video.
@@ -505,10 +510,9 @@ func curatedGroups() []Group {
 			},
 		},
 		{
-			Title:    "Push notifications",
-			Blocks:   []string{"push task get"},
-			Blurb:    "To phones with the Reolink app.",
-			Untested: true,
+			Title:  "Push notifications",
+			Blocks: []string{"push task get"},
+			Blurb:  "To phones with the Reolink app.",
 			Fields: []Field{
 				{Label: "Send push notifications", XPath: "PushTask/enable", Kind: "toggle", Slug: "push-enable", Help: "Delivered through Reolink's cloud to the Reolink app."},
 			},
@@ -557,11 +561,11 @@ func curatedGroups() []Group {
 			},
 		},
 		{
-			Title:            "Record audio",
-			Optional:         true,
-			Blocks:           []string{"get enc"},
-			InterruptsStream: true,
-			Blurb:            "Turning this on or off restarts the camera's streams for a moment.",
+			Title:    "Record audio",
+			Optional: true,
+			Blocks:   []string{"get enc"},
+			// Switched off and back on the fisheye (12-08) with no gap in
+			// either stream: instant there.
 			Fields: []Field{
 				{Label: "Record audio", XPath: "mainStream/audio", Also: []string{"subStream/audio"}, Kind: "toggle", Slug: "audio-record", Help: "Sound in live view, in recordings and in every reostream stream."},
 			},
@@ -586,6 +590,7 @@ func curatedGroups() []Group {
 			},
 		},
 		{
+			NeedsSiren:    true,
 			Title:         "Siren on detection",
 			Optional:      true,
 			Blocks:        []string{"audio task get"},
@@ -1128,7 +1133,7 @@ func (s *Server) serveApplySetting(w http.ResponseWriter, r *http.Request) {
 		kept, stale := true, ""
 		for _, e := range edits {
 			got, ok := fieldValue(result.After, e.XPath)
-			if !ok || strings.TrimSpace(got) != strings.TrimSpace(e.Value) {
+			if !ok || !sameOrMasked(strings.TrimSpace(e.Value), strings.TrimSpace(got)) {
 				kept = false
 				if ok {
 					stale = strings.TrimSpace(got)
@@ -1169,3 +1174,25 @@ func (s *Server) serveApplySetting(w http.ResponseWriter, r *http.Request) {
 	s.setFlash(w, r, flash)
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
+
+// sameOrMasked reports whether got is sent, or sent as the camera shows a
+// saved email address: the middle of it replaced by as many "*" as the
+// characters hidden (the fisheye, 2026-12-08: reotest2@example.invalid reads
+// back re****t2@example.invalid, reotest2b@example.invalid reads back
+// reo***t2b@example.invalid, over Baichuan and the web API both). Sending
+// that masked text back, as saving any other field of the block does,
+// leaves the stored address as it was: a value with "*" run in it is not
+// stored.
+func sameOrMasked(sent, got string) bool {
+	if sent == got {
+		return true
+	}
+	m := maskRun.FindStringSubmatchIndex(got)
+	if m == nil || len(sent) != len(got) || strings.Contains(sent, "**") {
+		return false
+	}
+	return sent[:m[2]] == got[:m[2]] && sent[m[3]:] == got[m[3]:]
+}
+
+// maskRun is the hidden middle of a masked address: two stars or more.
+var maskRun = regexp.MustCompile(`(\*{2,})`)

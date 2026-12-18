@@ -132,7 +132,13 @@ func (r *Reader) SetCipher(c Cipher, k []byte) { r.cipher, r.aesKey = c, k }
 // Next reads one complete message, blocking until all of it has arrived.
 func (r *Reader) Next() (Message, error) {
 	head := make([]byte, 24)
-	if _, err := io.ReadFull(r.br, head[:20]); err != nil {
+	if got, err := io.ReadFull(r.br, head[:20]); err != nil {
+		// A peer that is not a camera can answer in fewer bytes than a
+		// header and hang up: a Google Cast device on port 9000 sends a
+		// 7 byte TLS alert. Bytes that already miss the magic say so.
+		if got > 0 && !magicPrefix(head[:got]) {
+			return Message{}, fmt.Errorf("%w: %d bytes, then %v", ErrBadMagic, got, err)
+		}
 		return Message{}, err
 	}
 	// The class lives at bytes 18..20 and decides the header length, so it has

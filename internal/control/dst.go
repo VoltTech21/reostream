@@ -69,74 +69,77 @@ func (s *Server) serveApplyDST(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	done := func(res WriteResult) {
-		s.setFlash(w, r, flashFor(cam.Name+": daylight saving", res))
-		http.Redirect(w, r, "/cameras/"+url.PathEscape(cam.Name)+"/time", http.StatusSeeOther)
-	}
-	refused := func(format string, a ...any) {
-		done(WriteResult{Outcome: "refused", Detail: fmt.Sprintf(format, a...)})
+	if applyEveryCamera(r) {
+		results := s.applyAll(r.Context(), func(ctx context.Context, c Camera) (WriteResult, error) {
+			return s.writeDST(ctx, c, r.Form), nil
+		})
+		s.redirectFleetResults(w, r, cam, "daylight saving", results)
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 	defer cancel()
+	s.setFlash(w, r, flashFor(cam.Name+": daylight saving", s.writeDST(ctx, cam, r.Form)))
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
+}
+
+// writeDST writes the daylight saving rule in form to cam, on top of what
+// the camera has, and reads it back.
+func (s *Server) writeDST(ctx context.Context, cam Camera, form url.Values) WriteResult {
+	refused := func(format string, a ...any) WriteResult {
+		return WriteResult{Outcome: "refused", Detail: fmt.Sprintf(format, a...)}
+	}
 	c, err := s.cgiDial(cam)
 	if err != nil {
-		refused("%v", err)
-		return
+		return refused("%v", err)
 	}
 	defer c.Close()
 	cur, rng, _, err := readDST(ctx, c)
 	if err != nil {
-		refused("%v", err)
-		return
+		return refused("%v", err)
 	}
 	next := make(map[string]any, len(cur))
 	for k, v := range cur {
 		next[k] = v
 	}
 	next["enable"] = 0
-	if r.FormValue("enable") == "1" {
+	if form.Get("enable") == "1" {
 		next["enable"] = 1
 	}
 	for _, k := range dstFields {
-		text := r.FormValue(k)
+		text := form.Get(k)
 		if text == "" {
 			continue // not on the form: left as the camera has it
 		}
 		n, err := strconv.Atoi(text)
 		if err != nil {
-			refused("%s is %q, not a number", k, text)
-			return
+			return refused("%s is %q, not a number", k, text)
 		}
 		if b, ok := rng[k].(map[string]any); ok {
 			lo, _ := b["min"].(float64)
 			hi, _ := b["max"].(float64)
 			if n < int(lo) || n > int(hi) {
-				refused("%s is %d; the camera takes %d to %d", k, n, int(lo), int(hi))
-				return
+				return refused("%s is %d; the camera takes %d to %d", k, n, int(lo), int(hi))
 			}
 		}
 		next[k] = n
 	}
 	res := WriteResult{Before: []byte(fmt.Sprint(cur))}
 	if err := c.Set(ctx, "SetTime", map[string]any{"Dst": next}); err != nil {
-		refused("%v", err)
-		return
+		return refused("%v", err)
 	}
 	after, _, _, err := readDST(ctx, c)
 	if err != nil {
 		res.Outcome, res.Detail = "accepted", fmt.Sprintf("the camera took it, but reading it back failed: %v", err)
-		done(res)
-		return
+		return res
 	}
 	for k, want := range next {
 		if fmt.Sprint(after[k]) != fmt.Sprint(want) && fmt.Sprint(after[k]) != fmt.Sprint(float64(toInt(want))) {
 			res.Outcome, res.Detail = "accepted", fmt.Sprintf("the camera answered success, but %s reads %v", k, after[k])
-			done(res)
-			return
+			return res
 		}
 	}
 	res.Outcome, res.After = "confirmed", []byte(fmt.Sprint(after))
-	done(res)
+	return res
 }
 
 func toInt(v any) int {

@@ -1,0 +1,143 @@
+{{/*
+  fleettime.html: Settings > Date and time, every camera's clock on one
+  page (fleettime.go). The forms write every camera; each is seeded from
+  the first camera that answered.
+*/}}
+{{define "body"}}
+{{template "appsettings-open" "time"}}
+{{template "flash" .Flash}}
+{{if .Results}}
+<section>
+<div class="sec-head"><h2>All cameras: {{.ResultsTarget}}</h2></div>
+<ul class="fleet-results">
+{{range .Results}}<li class="outcome-{{.Outcome}}"><b>{{.Camera}}</b> {{.Outcome}}{{with .Detail}}: {{.}}{{end}}</li>{{end}}
+</ul>
+</section>
+{{end}}
+<section>
+<div class="sec-head"><h2>Every camera now</h2></div>
+<p class="hint">Read from each camera as this page opened. A value that differs from the rest is marked. Battery cameras are not read, so they are not woken.</p>
+<div class="table-wrap">
+<table class="fleet-time">
+<thead><tr><th>Camera</th><th>Clock</th><th>Time zone</th><th>Daylight saving</th><th>Clock format</th><th>Date format</th><th>Time server</th></tr></thead>
+<tbody>
+{{range .Rows}}{{$c := .Camera}}<tr>
+<td class="mono">{{.Camera}}</td>
+{{if .Battery}}<td colspan="6" class="dim">battery camera, not read</td>
+{{else if .Err}}<td colspan="6" class="dim">{{.Err}}</td>
+{{else}}<td class="mono{{if ne .Drift "in sync"}} warn{{end}}">{{or .Drift "not read"}}</td>
+<td{{if index $.Differs (print $c "/tz")}} class="differs"{{end}}>{{or .TimeZone "not read"}}</td>
+<td{{if index $.Differs (print $c "/dst")}} class="differs"{{end}}>{{.DST}}</td>
+<td{{if index $.Differs (print $c "/hour")}} class="differs"{{end}}>{{or .HourFormat "not read"}}</td>
+<td{{if index $.Differs (print $c "/date")}} class="differs"{{end}}>{{or .DateFormat "not read"}}</td>
+<td class="mono{{if index $.Differs (print $c "/ntp")}} differs{{end}}">{{.NTP}}</td>{{end}}
+</tr>{{end}}
+</tbody>
+</table>
+</div>
+</section>
+
+<section>
+<div class="sec-head"><h2>Set every camera</h2><span class="sec-where">on cameras</span></div>
+<p class="hint">Each Save writes every camera and lists how each one took it. Nothing changes until you press one.</p>
+
+<form class="setting" method="post" action="{{base}}/settings/time/sync" onsubmit="return confirm('Set every camera\'s clock from reostream\'s now?')">
+<p>Clocks{{template "info" "Sets each camera's clock from reostream's (this machine's own, kept right by the system)."}}</p>
+<div class="control"><button type="submit">Sync every clock now</button></div>
+</form>
+
+<form class="setting" method="post" action="{{base}}/settings/time/daily">
+<p>Daily sync{{template "info" "Every wired camera's clock is set from reostream's once a day at this time. Battery cameras are left out so they are not woken each day."}}</p>
+<div class="control">
+<label class="inline-check"><input type="checkbox" id="daily-on"{{if .DailySync}} checked{{end}}> every day at</label>
+<input type="time" name="daily_sync" id="daily-at" value="{{.DailySync}}" style="width:8rem"{{if not .DailySync}} disabled{{end}}>
+<button type="submit" class="quiet">Save</button>
+{{if .LastDailySync}}<span class="hint">last: {{.LastDailySync}}</span>{{end}}
+</div>
+</form>
+
+{{if .HaveFirst}}{{$f := .First}}
+<form class="setting" method="post" action="{{base}}/settings/time/timezone" onsubmit="return confirm('Set this time zone on every camera?')">
+<p>Time zone{{template "info" "The camera adds daylight saving itself."}}</p>
+<div class="control">
+<select name="timezone">
+{{if $f.TimeZoneUnlisted}}<option value="{{$f.TimeZone}}" selected>{{$f.TimeZoneLabel}}</option>{{end}}
+{{range $f.TimeZoneChoices}}<option value="{{.Seconds}}"{{if eq .Seconds $f.TimeZone}} selected{{end}}>{{.Label}}</option>
+{{end}}</select>
+<button type="submit" class="quiet">Save</button>
+</div>
+</form>
+
+{{if $f.DST.Have}}{{$d := $f.DST}}
+<form class="setting" method="post" action="{{base}}/settings/time/dst" onsubmit="return confirm('Set this daylight saving rule on every camera?')">
+<p>Daylight saving</p>
+<div class="control dst">
+<div class="dst-head">
+<label><input type="checkbox" name="enable" value="1"{{if $d.Enabled}} checked{{end}}> on</label>
+<label>by <select name="offset">{{range (split "1 2")}}<option value="{{.}}"{{if eq . (printf "%d" (index $d.V "offset"))}} selected{{end}}>{{.}} hour</option>{{end}}</select></label>
+</div>
+<div class="dst-grid">
+<span>Starts the</span>
+<select name="startWeek" aria-label="Start week">{{range $d.Weeks}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startWeek")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<select name="startWeekday" aria-label="Start weekday">{{range $d.Weekdays}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startWeekday")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>of</span>
+<select name="startMon" aria-label="Start month">{{range $d.Months}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startMon")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>at</span>
+<select name="startHour" aria-label="Start hour">{{range $d.Hours}}<option value="{{.Value}}"{{if eq .Value (index $d.V "startHour")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>Ends the</span>
+<select name="endWeek" aria-label="End week">{{range $d.Weeks}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endWeek")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<select name="endWeekday" aria-label="End weekday">{{range $d.Weekdays}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endWeekday")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>of</span>
+<select name="endMon" aria-label="End month">{{range $d.Months}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endMon")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<span>at</span>
+<select name="endHour" aria-label="End hour">{{range $d.Hours}}<option value="{{.Value}}"{{if eq .Value (index $d.V "endHour")}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+</div>
+<button type="submit" class="quiet">Save</button>
+</div>
+</form>
+{{end}}
+
+{{if $f.HourFmtRead}}
+<form class="setting" method="post" action="{{base}}/settings/time/hourfmt" onsubmit="return confirm('Set this clock format on every camera?')">
+<p>Clock format</p>
+<div class="control">
+<div class="segmented" role="radiogroup" aria-label="Clock format">
+<label><input type="radio" name="value" value="12"{{if $f.TwelveHour}} checked{{end}}><span>12 hour</span></label>
+<label><input type="radio" name="value" value="24"{{if not $f.TwelveHour}} checked{{end}}><span>24 hour</span></label>
+</div>
+<button type="submit" class="quiet">Save</button>
+</div>
+</form>
+{{end}}
+
+{{if $f.DateFormat}}
+<form class="setting" method="post" action="{{base}}/settings/time/datefmt" onsubmit="return confirm('Set this date format on every camera?')">
+<p>Date format</p>
+<div class="control">
+<select name="value">{{range $f.DateFormats}}<option value="{{.}}"{{if eq . $f.DateFormat}} selected{{end}}>{{.}}</option>{{end}}</select>
+<button type="submit" class="quiet">Save</button>
+</div>
+</form>
+{{end}}
+
+<form class="setting" method="post" action="{{base}}/settings/time/ntp" onsubmit="return confirm('Set this time server on every camera?')">
+<p>Time server</p>
+<div class="control">
+<label class="inline-check"><input type="checkbox" name="enabled" value="1"{{if $f.NTPEnabled}} checked{{end}}> sync with</label>
+<input type="text" name="server" value="{{$f.NTPServer}}" style="width:14rem">
+<button type="submit" class="quiet">Save</button>
+</div>
+</form>
+{{else}}
+<p class="hint">No camera answered, so there is nothing to seed the rest of the forms from.</p>
+{{end}}
+</section>
+<script>
+(function () {
+  var on = document.getElementById('daily-on'), at = document.getElementById('daily-at');
+  if (!on) return;
+  on.addEventListener('change', function () { at.disabled = !on.checked; if (!on.checked) at.value = ''; });
+})();
+</script>
+{{template "appsettings-close"}}
+{{end}}

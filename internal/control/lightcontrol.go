@@ -11,20 +11,21 @@ import (
 	"github.com/VoltTech21/reostream/internal/config"
 )
 
-// Who drives a floodlight: the camera's own trigger, or Frigate through
+// Who drives a floodlight: the camera's own trigger, or the NVR through
 // light_follows. Both at once is the failure this switch exists to
-// prevent: the camera lights for every car while Frigate waits for a
+// prevent: the camera lights for every car while the NVR waits for a
 // person. So the switch always moves both halves, the config lines and
 // the camera's own mode, together.
 
 // lightControlView is what the Lights page shows of it.
 type lightControlView struct {
 	Frigate bool
-	// The rule's fields as the form offers them; a camera that has never
-	// had one gets its own name for the Frigate camera and "dark".
-	FrigateCamera, Zones, Hours string
-	Hold                        int
-	Summary                     string
+	// Rule is the shared Frigate rule fields; a camera that has never had
+	// one is offered the Frigate camera of its own name, when there is
+	// one, and "dark".
+	Rule    ruleView
+	Hold    int
+	Summary string
 }
 
 func (s *Server) lightControlFor(name string) (lightControlView, bool) {
@@ -39,11 +40,15 @@ func (s *Server) lightControlFor(name string) (lightControlView, bool) {
 	if !ok || cam.Sleeps() {
 		return lightControlView{}, false
 	}
-	v := lightControlView{Frigate: cam.FrigateLights(), FrigateCamera: cam.LightFollows,
-		Zones: strings.Join(cam.LightZones, ", "), Hours: cam.LightHours, Hold: cam.LightHold}
-	if v.FrigateCamera == "" {
-		v.FrigateCamera, v.Hours = cam.Name, "dark"
+	v := lightControlView{Frigate: cam.FrigateLights(), Hold: cam.LightHold}
+	fcams := s.nvrCameras(cfg.Events)
+	follows, hours := cam.LightFollows, cam.LightHours
+	if follows == "" {
+		follows, hours = defaultFrigateCamera(fcams, cam.Name), "dark"
 	}
+	v.Rule = newRuleView(fcams, follows, cam.LightLabels, cam.LightZones, hours, true)
+	v.Rule.For = "Lights for"
+	v.Rule.setNVR(cfg.Events, cam.LightLabels, cam.LightFollows == "")
 	if v.Frigate {
 		if rules := lightRules([]config.Camera{cam}); len(rules) == 1 {
 			v.Summary = describeRule(rules[0])
@@ -61,7 +66,7 @@ func splitList(s string) []string {
 }
 
 // serveLightControl switches who drives the light, writing the camera's
-// config lines and then the camera's own mode: off when Frigate takes it,
+// config lines and then the camera's own mode: off when the NVR takes it,
 // motion when the camera does.
 func (s *Server) serveLightControl(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -87,18 +92,18 @@ func (s *Server) serveLightControl(w http.ResponseWriter, r *http.Request) {
 	var opt floodlightOption
 	cam, note, err := s.editCamera(name, func(cam *config.Camera) error {
 		switch r.FormValue("by") {
-		case "frigate":
-			cam.LightFollows = strings.TrimSpace(r.FormValue("frigate_camera"))
-			if cam.LightFollows == "" {
-				return fmt.Errorf("name the Frigate camera whose detections light it")
+		case "nvr", "frigate":
+			f, err := parseRuleForm(r)
+			if err != nil {
+				return err
 			}
-			cam.LightZones = splitList(r.FormValue("zones"))
+			cam.LightFollows, cam.LightLabels, cam.LightZones = f.FrigateCamera, f.Labels, f.Zones
 			hold, err := formSeconds(r.FormValue("hold"), "hold")
 			if err != nil {
 				return err
 			}
 			cam.LightHold = hold
-			cam.LightHours = strings.TrimSpace(r.FormValue("hours"))
+			cam.LightHours = f.Hours
 			cam.LightControl = ""
 			opt, _ = floodlightOptionByValue("off")
 		case "camera":
@@ -107,7 +112,7 @@ func (s *Server) serveLightControl(w http.ResponseWriter, r *http.Request) {
 			}
 			opt, _ = floodlightOptionByValue("motion")
 		default:
-			return fmt.Errorf("%q is neither camera nor frigate", r.FormValue("by"))
+			return fmt.Errorf("%q is neither camera nor NVR", r.FormValue("by"))
 		}
 		return nil
 	})
@@ -123,7 +128,7 @@ func (s *Server) serveLightControl(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	who := "the camera's own trigger (on motion)"
 	if cam.FrigateLights() {
-		who = "Frigate"
+		who = s.nvrName()
 		if rules := lightRules([]config.Camera{cam}); len(rules) == 1 {
 			who += " (" + describeRule(rules[0]) + ")"
 		}
