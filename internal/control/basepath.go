@@ -13,7 +13,8 @@ import (
 // This file lets the page be served under a path prefix rather than at "/".
 //
 // Two things put it there. Home Assistant's add-on ingress proxies the page
-// at /api/hassio_ingress/<token>/ and says so in an X-Ingress-Path header on
+// at /api/hassio_ingress/<token>/ and says so in an X-Ingress-Path header (and
+// X-Forwarded-Prefix, the one it keeps from 2027.12) on
 // every request, having already stripped that prefix from the path it
 // forwards. A reverse proxy an operator runs themselves can do the same
 // with [control] base_path, and may or may not strip the prefix before
@@ -86,6 +87,16 @@ func fromIngressProxy(r *http.Request) bool {
 	return host == ingressProxyAddr
 }
 
+// ingressPrefix is the prefix the Supervisor says the page is under. It
+// sends X-Ingress-Path, and X-Forwarded-Prefix with the same value; Home
+// Assistant 2027.12 is to drop the first, so either is read.
+func ingressPrefix(r *http.Request) string {
+	if p := r.Header.Get("X-Ingress-Path"); p != "" {
+		return p
+	}
+	return r.Header.Get("X-Forwarded-Prefix")
+}
+
 // withBase works out this request's prefix, records it on the request, and
 // puts the prefix back on any redirect a handler writes. It wraps the whole
 // route table, outside claimGate, because the claim gate's own redirect has
@@ -96,7 +107,7 @@ func (s *Server) withBase(next http.Handler) http.Handler {
 		base := static
 		ingress := false
 		if s.opts.HAIngress && fromIngressProxy(r) {
-			if p := cleanBase(r.Header.Get("X-Ingress-Path")); p != "" {
+			if p := cleanBase(ingressPrefix(r)); p != "" {
 				// Ingress strips its prefix before forwarding, so the path
 				// is already a root path and only the links need it back.
 				base, ingress = p, true

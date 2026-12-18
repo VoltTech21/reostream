@@ -24,7 +24,10 @@ func paletteIndex(configPath string) template.JS {
 	for _, p := range [][3]string{
 		{"Fleet", "reostream", "/"}, {"Wall", "reostream", "/wall"}, {"Logs", "reostream", "/logs"},
 		{"Password", "Settings", "/password"}, {"Config file", "Settings", "/config"},
-		{"Camera list", "Settings", "/cameras"}, {"Connect to NVR", "Settings", "/settings/nvr"},
+		{"Camera list", "Settings", "/cameras"}, {"Connect a recorder (NVR)", "Integrations", "/settings/nvr"},
+		{"Home Assistant and MQTT", "Integrations", "/settings/integrations/ha"}, {"HomeKit", "Integrations", "/settings/homekit"},
+		{"Frigate", "Integrations", "/settings/integrations/frigate"}, {"Webhooks, Discord, ntfy", "Integrations", "/settings/integrations/webhooks"},
+		{"Recent events", "Integrations", "/settings/integrations/recent"},
 		{"About", "Settings", "/settings/about"}, {"Add camera", "Fleet", "/setup"},
 	} {
 		out = append(out, paletteEntry{p[0], p[1], p[2]})

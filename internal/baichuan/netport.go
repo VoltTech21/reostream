@@ -106,10 +106,43 @@ type Services struct {
 	RTMP  bool
 }
 
-// UsefulServices is the set worth enabling for an NVR: RTSP to stream (and
-// the fallback for a TrackMix zoom lens), ONVIF for PTZ and discovery, and
-// HTTP for the camera's own settings page.
-var UsefulServices = Services{HTTP: true, RTSP: true, ONVIF: true}
+// NeededServices is what reostream itself needs turned on, given np: the
+// camera's web API, which the settings the media port has no message for go
+// through (HTTP or HTTPS both serve it, so only when both are off, and then
+// HTTPS where the camera lists it), and RTSP on a camera with a second lens,
+// the fallback for that lens. Nothing already on is listed. ONVIF and RTMP
+// are never in it: reostream does not use them, so they are the user's.
+func NeededServices(np NetPort, secondLens bool) Services {
+	var want Services
+	if !np.HTTP.Enabled && !np.HTTPS.Enabled {
+		if np.HTTPS.Port > 0 {
+			want.HTTPS = true
+		} else {
+			want.HTTP = true
+		}
+	}
+	if secondLens && !np.RTSP.Enabled {
+		want.RTSP = true
+	}
+	return want
+}
+
+// TurnOnNeeded turns on what NeededServices lists and reports what that
+// was; the zero Services when nothing needed it.
+func (c *Conn) TurnOnNeeded(ctx context.Context, secondLens bool) (Services, error) {
+	np, err := c.GetNetPort(ctx)
+	if err != nil {
+		return Services{}, err
+	}
+	want := NeededServices(np, secondLens)
+	if want == (Services{}) {
+		return want, nil
+	}
+	if _, err := c.enableFrom(ctx, np, want); err != nil {
+		return Services{}, err
+	}
+	return want, nil
+}
 
 // EnableRTSP turns RTSP on if it is off, leaving everything else as it is.
 func (c *Conn) EnableRTSP(ctx context.Context) (bool, error) {
@@ -125,6 +158,11 @@ func (c *Conn) EnableServices(ctx context.Context, want Services) (changed bool,
 	if err != nil {
 		return false, err
 	}
+	return c.enableFrom(ctx, np, want)
+}
+
+// enableFrom is EnableServices from an already-read np.
+func (c *Conn) enableFrom(ctx context.Context, np NetPort, want Services) (changed bool, err error) {
 	// Desired state: on where either already on or asked for; never off.
 	httpOn := np.HTTP.Enabled || want.HTTP
 	httpsOn := np.HTTPS.Enabled || want.HTTPS

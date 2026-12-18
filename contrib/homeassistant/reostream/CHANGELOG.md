@@ -3,6 +3,18 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.22
+
+Frigate can move PTZ cameras and autotrack through reostream over ONVIF, including battery
+cameras and cameras behind an NVR or Home Hub. A floodlight can light, or a sound play, on
+your NVR's detections: Frigate, Blue Iris, Home Assistant or any MQTT topic. Doorbells get
+quick replies and an auto reply, every camera behind an NVR or Home Hub now sends alerts,
+and events can go to webhooks. Talk from the page is a session you start and end, and its
+recording lasts exactly that long. The add-on also reads the ingress header Home Assistant
+2027.12 keeps.
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.22>
+
 ## 0.2.21
 
 The floodlight button, Home Assistant's floodlight and each camera's health now follow

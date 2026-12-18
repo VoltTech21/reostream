@@ -12,15 +12,33 @@ import (
 
 // Network services: the camera's own RTSP / ONVIF / RTMP / HTTP / HTTPS
 // servers, from the ServerPort document (messages 37 read, 36 write; see
-// baichuan/netport.go). reostream itself needs none of them -- it talks to
-// the camera on the media port, 9000 -- but a recorder or the camera's own
-// web page might, so each can be switched here. Ports are shown, not
-// edited.
+// baichuan/netport.go). reostream streams over the media port, 9000, but
+// reads and writes the floodlight, clock, encoding and fisheye view over
+// the web API (internal/cgi), on HTTP or else HTTPS at their usual ports.
+// So whichever of the two is the last one on cannot be switched off or
+// moved here; the rest can. Switching each one off and back on the fisheye
+// (2026-12-08) stopped neither of its streams: instant.
 
 type netService struct {
 	Key, Label, Help string
 	Port             int
 	On               bool
+	// Locked is why reostream will not switch it off or move it.
+	Locked string
+}
+
+// needsWeb is the reason the last web service on is kept.
+const needsWeb = "reostream uses the camera's web API over HTTP or HTTPS for the floodlight, clock, encoding and fisheye view. Turn the other one on first to turn this off."
+
+// webLock marks the last of HTTP and HTTPS still on as locked.
+func webLock(svcs []netService) {
+	http, https := &svcs[indexOf("http")], &svcs[indexOf("https")]
+	switch {
+	case http.On && !https.On:
+		http.Locked = needsWeb
+	case https.On && !http.On:
+		https.Locked = needsWeb
+	}
 }
 
 type netPortView struct {
@@ -41,13 +59,15 @@ func indexOf(key string) int {
 }
 
 func netServices(np baichuan.NetPort) []netService {
-	return []netService{
-		{"rtsp", "RTSP", "Lets recorders read the camera directly.", np.RTSP.Port, np.RTSP.Enabled},
-		{"onvif", "ONVIF", "Discovery and PTZ for ONVIF recorders.", np.ONVIF.Port, np.ONVIF.Enabled},
-		{"rtmp", "RTMP", "Older streaming; rarely needed.", np.RTMP.Port, np.RTMP.Enabled},
-		{"http", "HTTP", "The camera's own web page.", np.HTTP.Port, np.HTTP.Enabled},
-		{"https", "HTTPS", "The camera's own web page, encrypted.", np.HTTPS.Port, np.HTTPS.Enabled},
+	svcs := []netService{
+		{"rtsp", "RTSP", "Lets recorders and Frigate read the camera directly. reostream does not use it.", np.RTSP.Port, np.RTSP.Enabled, ""},
+		{"onvif", "ONVIF", "Discovery and PTZ for ONVIF recorders. reostream does not use it.", np.ONVIF.Port, np.ONVIF.Enabled, ""},
+		{"rtmp", "RTMP", "Older streaming; rarely needed.", np.RTMP.Port, np.RTMP.Enabled, ""},
+		{"http", "HTTP", "The camera's own web page and web API.", np.HTTP.Port, np.HTTP.Enabled, ""},
+		{"https", "HTTPS", "The camera's own web page and web API, encrypted.", np.HTTPS.Port, np.HTTPS.Enabled, ""},
 	}
+	webLock(svcs)
+	return svcs
 }
 
 func (s *Server) readNetPort(ctx context.Context, cam Camera) netPortView {
@@ -72,6 +92,12 @@ func (s *Server) serveApplyNetPort(w http.ResponseWriter, r *http.Request) {
 	}
 	key := r.FormValue("service")
 	back := "/cameras/" + url.PathEscape(cam.Name) + "/settings/network"
+	// The "turn on the web page" button on another settings tab comes back
+	// to that tab. Only a bare category name, so this stays a path on this
+	// camera's own page.
+	if c := r.FormValue("back"); c != "" && isCatName(c) {
+		back = "/cameras/" + url.PathEscape(cam.Name) + "/settings/" + c
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 	defer cancel()
@@ -87,6 +113,14 @@ func (s *Server) serveApplyNetPort(w http.ResponseWriter, r *http.Request) {
 		s.setFlash(w, r, Flash{Outcome: "refused", Message: cam.Name + ": could not read the network services: " + err.Error()})
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
+	}
+	// "web" is the camera's web API, whichever way it serves it best:
+	// HTTPS where the camera lists it, else HTTP (cgi.Dial tries both).
+	if key == "web" {
+		key = "http"
+		if np.HTTPS.Port > 0 {
+			key = "https"
+		}
 	}
 	want := np
 	var svc *baichuan.PortService
@@ -124,6 +158,12 @@ func (s *Server) serveApplyNetPort(w http.ResponseWriter, r *http.Request) {
 		svc.Port = p
 		what = "on port " + v
 	}
+	// The page greys these out; a post made anyway is refused here too.
+	if (key == "http" || key == "https") && netServices(np)[indexOf(key)].Locked != "" {
+		s.setFlash(w, r, Flash{Outcome: "refused", Message: cam.Name + ": " + label + " left as it is. " + needsWeb})
+		http.Redirect(w, r, back, http.StatusSeeOther)
+		return
+	}
 	if err := conn.SetPorts(ctx, want); err != nil {
 		s.setFlash(w, r, Flash{Outcome: "refused", Message: fmt.Sprintf("%s: %s could not be changed: %v", cam.Name, label, err)})
 		http.Redirect(w, r, back, http.StatusSeeOther)
@@ -138,4 +178,18 @@ func (s *Server) serveApplyNetPort(w http.ResponseWriter, r *http.Request) {
 		s.setFlash(w, r, Flash{Outcome: "confirmed", Message: fmt.Sprintf("%s: %s %s", cam.Name, label, what)})
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// isCatName reports whether c could be a settings category: lowercase
+// letters only.
+func isCatName(c string) bool {
+	if len(c) == 0 || len(c) > 20 {
+		return false
+	}
+	for _, r := range c {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return true
 }

@@ -23,6 +23,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/VoltTech21/reostream/internal/baichuan"
@@ -42,7 +43,7 @@ import (
 // renders with the wrong chrome. Any template added under templates/ must
 // be added to this list too.
 //
-//go:embed templates/password.html templates/accounts.html templates/blocks.html templates/claim.html templates/discover.html templates/addfound.html templates/camera.html templates/camshell.html templates/appsettings.html templates/about.html templates/nvr.html templates/events.html templates/homekit.html templates/raw.html templates/recordings.html templates/cameras.html templates/config.html templates/dashboard.html templates/wall.html templates/flash.html templates/layout.html templates/login.html templates/logs.html templates/probe.html templates/result.html templates/setup.html templates/time.html templates/urls.html templates/view.html templates/align.html
+//go:embed templates/password.html templates/accounts.html templates/blocks.html templates/claim.html templates/discover.html templates/addfound.html templates/camera.html templates/camshell.html templates/appsettings.html templates/about.html templates/nvr.html templates/events.html templates/homekit.html templates/raw.html templates/recordings.html templates/cameras.html templates/config.html templates/dashboard.html templates/wall.html templates/flash.html templates/layout.html templates/login.html templates/logs.html templates/probe.html templates/result.html templates/setup.html templates/time.html templates/fleettime.html templates/urls.html templates/view.html templates/align.html
 var templateFS embed.FS
 
 // Explicit, for the same reason the template list above is, plus one of
@@ -53,7 +54,7 @@ var templateFS embed.FS
 // before this was changed: a creds.toml placed in this directory was served
 // to an unauthenticated request with every test still green.
 //
-//go:embed assets/style.css assets/dashboard.js assets/settings.js assets/snapshot.js assets/fisheye.js assets/fisheyeview.js assets/align.js assets/encoding.js assets/talk.js assets/livestatus.js assets/live.js assets/rec.js assets/schedule.js assets/zone.js assets/mask.js assets/rules.js assets/sound.js assets/mpegts.js assets/mpegts.js.LICENSE.txt assets/LICENSE-mpegts.txt assets/README.md
+//go:embed assets/style.css assets/dashboard.js assets/settings.js assets/snapshot.js assets/fisheye.js assets/fisheyeview.js assets/align.js assets/encoding.js assets/talk.js assets/livestatus.js assets/live.js assets/rec.js assets/schedule.js assets/zone.js assets/mask.js assets/rules.js assets/sound.js assets/frigaterule.js assets/mpegts.js assets/mpegts.js.LICENSE.txt assets/LICENSE-mpegts.txt assets/README.md
 var assetFS embed.FS
 
 // assetSub drops the "assets" prefix so the URL and the file path match.
@@ -171,14 +172,31 @@ type Options struct {
 }
 
 type Server struct {
+	// onvifOn is ONVIF serving (ONVIFBackend was asked for); PTZ facts are
+	// only read from the cameras then.
+	onvifOn atomic.Bool
+	// ptzFactsMem is each PTZ camera's facts for ONVIF (ptzfacts.go).
+	ptzFactsMu  sync.Mutex
+	ptzFactsMem map[string]ptzFacts
+
 	// lights is each floodlight's state now (livelight.go).
 	lights lightBook
-	opts   Options
+	// nights is each camera's own day and night mode, as it pushes it.
+	nights nightBook
+	// clips keeps one sound_follows clip at a time on each camera.
+	clips clipPlayer
+	// reports gathers each camera's first facts into one log line.
+	reports reportBatch
+	// catalog caches what each Frigate camera tracks, for the Lights page.
+	catalog frigateCatalog
+	opts    Options
 
 	// relay is this server's alert relay (events.go). One per server, not
 	// per process: a relay left on by one server dialed the next one's
 	// cameras behind its back.
 	relay eventRelay
+	// uptime is each camera's state, a minute at a time (uptime.go).
+	uptime *uptimeBook
 
 	// noPrivacyMode holds the cameras that refused a privacy mode write,
 	// camera name -> true, so the switch is not offered again. On the
@@ -186,6 +204,10 @@ type Server struct {
 	// learned it, and a test run again in the same process found its
 	// camera already marked.
 	noPrivacyMode sync.Map
+
+	// talkRecs is each camera's talk recording in progress (talkrec.go).
+	talkRecMu sync.Mutex
+	talkRecs  map[string]*talkRecording
 
 	// hk is the HomeKit bridge, set after New by SetHomeKit.
 	hkMu sync.Mutex
@@ -374,7 +396,14 @@ func templateFuncs(opts Options) template.FuncMap {
 		"split":        strings.Fields,
 		"base":         func() string { return "" },
 		"at":           func(u string) string { return u },
-		"ingress":      func() bool { return false },
+		"integration": func(id string) bool {
+			switch id {
+			case "nvr", "ha", "homekit", "frigate", "webhooks", "recent":
+				return true
+			}
+			return false
+		},
+		"ingress": func() bool { return false },
 	}
 }
 
@@ -425,10 +454,12 @@ func New(opts Options) (*Server, error) {
 		done:           make(chan struct{}),
 		inFlightProbes: make(map[string]bool),
 	}
+	srv.uptime = newUptimeBook(uptimePath(opts.ConfigPath))
 	// The clip receiver, when the config has one.
 	if opts.ConfigPath != "" {
 		go srv.syncReceiver()
 		go srv.clockScheduler(context.Background())
+		go srv.uptimeSampler()
 		go srv.syncRelay()
 	}
 	// A battery camera's motion, seen from its waking, goes out with the
@@ -539,6 +570,12 @@ var routePatterns = []string{
 	"GET /settings/about",
 	"GET /settings/nvr",
 	"GET /settings/events",
+	"GET /settings/integrations",
+	"GET /settings/time",
+	"GET /fleet/uptime",
+	"GET /cameras/{name}/firmware/check",
+	"POST /settings/time/{what}",
+	"GET /settings/integrations/{tab}",
 	"POST /settings/events",
 	"GET /settings/events/recent",
 	"GET /settings/homekit",
@@ -569,6 +606,17 @@ var routePatterns = []string{
 	"GET /cameras/{name}/snapshot.jpg",
 	"POST /cameras/{name}/floodlight",
 	"GET /cameras/{name}/floodlight/now",
+	"POST /cameras/{name}/floodlight/control",
+	"POST /cameras/{name}/clip",
+	"POST /cameras/{name}/clip/test",
+	"POST /cameras/{name}/sound/preview",
+	"POST /cameras/{name}/sound/control",
+	"POST /cameras/{name}/isp",
+	"POST /cameras/{name}/time/dst",
+	"POST /cameras/{name}/replies",
+	"POST /cameras/{name}/replies/play",
+	"POST /cameras/{name}/replies/delete",
+	"POST /cameras/{name}/autoreply",
 	"POST /cameras/{name}/fisheye",
 	"GET /cameras/{name}/view",
 	"POST /cameras/{name}/stitch",
@@ -577,6 +625,7 @@ var routePatterns = []string{
 	"POST /cameras/{name}/siren/sound",
 	"GET /cameras/{name}/talk",
 	"POST /cameras/{name}/talk/report",
+	"GET /cameras/{name}/talk/recording",
 	"GET /cameras/{name}/align",
 	"GET /cameras/{name}/time",
 	"POST /cameras/{name}/time",
@@ -643,6 +692,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /settings/about", s.wrap(http.HandlerFunc(s.serveAbout)))
 	mux.Handle("GET /settings/nvr", s.wrap(http.HandlerFunc(s.serveNVR)))
 	mux.Handle("GET /settings/events", s.wrap(http.HandlerFunc(s.serveEventsPage)))
+	mux.Handle("GET /settings/integrations", s.wrap(http.HandlerFunc(s.serveEventsPage)))
+	mux.Handle("GET /settings/time", s.wrap(http.HandlerFunc(s.serveFleetTime)))
+	mux.Handle("GET /fleet/uptime", s.wrap(http.HandlerFunc(s.serveUptime)))
+	mux.Handle("GET /cameras/{name}/firmware/check", s.wrap(http.HandlerFunc(s.serveFirmwareCheck)))
+	mux.Handle("POST /settings/time/{what}", s.wrap(http.HandlerFunc(s.serveFleetTimePost)))
+	mux.Handle("GET /settings/integrations/{tab}", s.wrap(http.HandlerFunc(s.serveEventsPage)))
 	mux.Handle("POST /settings/events", s.wrap(http.HandlerFunc(s.saveEventsPage)))
 	mux.Handle("GET /settings/events/recent", s.wrap(http.HandlerFunc(s.serveRecentEvents)))
 	mux.Handle("GET /settings/homekit", s.wrap(http.HandlerFunc(s.serveHomeKitPage)))
@@ -708,6 +763,17 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /cameras/{name}/snapshot.jpg", s.wrap(http.HandlerFunc(s.serveSnapshot)))
 	mux.Handle("POST /cameras/{name}/floodlight", s.wrap(http.HandlerFunc(s.serveApplyFloodlight)))
 	mux.Handle("GET /cameras/{name}/floodlight/now", s.wrap(http.HandlerFunc(s.serveFloodlightNow)))
+	mux.Handle("POST /cameras/{name}/floodlight/control", s.wrap(http.HandlerFunc(s.serveLightControl)))
+	mux.Handle("POST /cameras/{name}/clip", s.wrap(http.HandlerFunc(s.serveClip)))
+	mux.Handle("POST /cameras/{name}/clip/test", s.wrap(http.HandlerFunc(s.serveClipTest)))
+	mux.Handle("POST /cameras/{name}/sound/preview", s.wrap(http.HandlerFunc(s.serveSoundPreview)))
+	mux.Handle("POST /cameras/{name}/sound/control", s.wrap(http.HandlerFunc(s.serveSoundControl)))
+	mux.Handle("POST /cameras/{name}/isp", s.wrap(http.HandlerFunc(s.serveApplyISP)))
+	mux.Handle("POST /cameras/{name}/time/dst", s.wrap(http.HandlerFunc(s.serveApplyDST)))
+	mux.Handle("POST /cameras/{name}/replies", s.wrap(http.HandlerFunc(s.serveReplyUpload)))
+	mux.Handle("POST /cameras/{name}/replies/play", s.wrap(http.HandlerFunc(s.serveReplyPlay)))
+	mux.Handle("POST /cameras/{name}/replies/delete", s.wrap(http.HandlerFunc(s.serveReplyDelete)))
+	mux.Handle("POST /cameras/{name}/autoreply", s.wrap(http.HandlerFunc(s.serveAutoReply)))
 	mux.Handle("POST /cameras/{name}/fisheye", s.wrap(http.HandlerFunc(s.serveApplyFisheye)))
 	mux.Handle("GET /cameras/{name}/view", s.wrap(http.HandlerFunc(s.serveFisheyeView)))
 	mux.Handle("POST /cameras/{name}/stitch", s.wrap(http.HandlerFunc(s.serveApplyStitch)))
@@ -716,6 +782,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /cameras/{name}/siren/sound", s.wrap(http.HandlerFunc(s.serveSoundSiren)))
 	mux.Handle("GET /cameras/{name}/talk", s.wrap(http.HandlerFunc(s.serveTalk)))
 	mux.Handle("POST /cameras/{name}/talk/report", s.wrap(http.HandlerFunc(s.serveTalkReport)))
+	mux.Handle("GET /cameras/{name}/talk/recording", s.wrap(http.HandlerFunc(s.serveTalkRecordingState)))
 	mux.Handle("GET /cameras/{name}/align", s.wrap(http.HandlerFunc(s.serveAlign)))
 	mux.Handle("GET /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveTime)))
 	mux.Handle("POST /cameras/{name}/time", s.wrap(http.HandlerFunc(s.serveApplyTime)))

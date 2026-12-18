@@ -430,7 +430,11 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 				d.Write(msg.Payload, msg.StartsPacket)
 				if d.TakeGap() && !waitKey {
 					waitKey = true
-					log.Printf("stream: %s: camera cut a video frame short; skipping to the next keyframe (%d lost so far)", cfg.Name, d.Lost())
+					// Named with its stream: a camera's streams all share
+					// cfg.Name, and behind a recorder they cut short on
+					// their own, so "back_yard" alone could not say which
+					// one did (#31).
+					log.Printf("stream: %s: camera cut a video frame short; skipping to the next keyframe (%d lost so far)", streamLabel(cfg), d.Lost())
 				}
 				for {
 					f, ok := d.Next()
@@ -625,6 +629,14 @@ func Run(ctx context.Context, cfg Config, h *hub.Hub) (err error) {
 			}
 		}
 	}
+}
+
+// streamLabel is cfg's camera, and its stream unless that is main.
+func streamLabel(cfg Config) string {
+	if cfg.Stream == "" || cfg.Stream == "main" {
+		return cfg.Name
+	}
+	return cfg.Name + "/" + cfg.Stream
 }
 
 // shouldPing reports whether enough time has passed since the last ping.

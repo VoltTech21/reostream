@@ -207,6 +207,18 @@ func (a Auth) Wrap(h http.Handler) http.Handler {
 		}
 		ck, err := r.Cookie(a.CookieName)
 		if err != nil || !a.Store.Valid(ck.Value) {
+			// A page's own fetch (a save, a poll) is told plainly. Sent to
+			// the sign-in page instead, fetch followed the redirect, read
+			// the sign-in page as a 200, and the page said "Saved" for a
+			// write that never happened. A browser marks its own
+			// navigations "navigate"; anything else asking is a script.
+			if m := r.Header.Get("Sec-Fetch-Mode"); m != "" && m != "navigate" {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.Header().Set("X-Signed-Out", "1")
+				w.WriteHeader(http.StatusUnauthorized)
+				w.Write([]byte("signed out: sign in again, then try once more"))
+				return
+			}
 			http.Redirect(w, r, a.LoginPath, http.StatusSeeOther)
 			return
 		}

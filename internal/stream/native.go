@@ -32,8 +32,8 @@ var nativePaths = map[string]string{
 }
 
 // nativeRTSPPort is where Reolink cameras serve RTSP. reostream turns the
-// service on when it adds a camera (baichuan.EnableServices), which keeps
-// this fallback available.
+// service on when it adds a camera with a second lens
+// (baichuan.TurnOnNeeded), which keeps this fallback available.
 var nativeRTSPPort = "554"
 
 // runNative pulls one stream from the camera's own RTSP server and

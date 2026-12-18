@@ -77,6 +77,11 @@ func (s *Server) readPresets(ctx context.Context, cam Camera) ptzView {
 	if lo, hi, _, err := conn.PtzZoomRange(ctx); err == nil && hi > lo {
 		v.HasZoom = true
 	}
+	// The camera is awake and connected anyway: keep what ONVIF needs to
+	// know about it, at most hourly.
+	if s.shouldLearnPtz(cam.Name) {
+		s.learnPtzFacts(ctx, cam, conn)
+	}
 	return v
 }
 
@@ -193,7 +198,13 @@ func (s *Server) serveApplyPreset(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 	if err := s.withPtzConn(ctx, cam, func(conn *baichuan.Conn) error {
-		return conn.PtzPreset(ctx, cmd, id, name)
+		if err := conn.PtzPreset(ctx, cmd, id, name); err != nil {
+			return err
+		}
+		if cmd == "setPos" {
+			s.refreshPtzPresets(ctx, cam, conn, baichuan.Preset{ID: id, Name: name})
+		}
+		return nil
 	}); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -219,26 +230,33 @@ func (s *Server) deletePreset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer cancel()
+	if err := s.removePresetCGI(ctx, cam, id); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	s.forgetPtzPreset(cam.Name, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// removePresetCGI empties preset slot id over the camera's web API and
+// reads it back.
+func (s *Server) removePresetCGI(ctx context.Context, cam Camera, id int) error {
 	c, err := s.cgiDial(cam)
 	if err != nil {
-		http.Error(w, "deleting a saved view goes through the camera's web API (HTTP), which did not answer ("+err.Error()+"). Turn HTTP on under Settings > Network, or delete the view in the Reolink app.", http.StatusBadGateway)
-		return
+		return fmt.Errorf("deleting a saved view goes through the camera's web API (HTTP), which did not answer (%v). Turn HTTP on under Settings > Network, or delete the view in the Reolink app", err)
 	}
 	defer c.Close()
 	if err := c.Set(ctx, "SetPtzPreset", map[string]any{"PtzPreset": map[string]any{
 		"channel": cam.Channel, "enable": 0, "id": id,
 	}}); err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+		return err
 	}
 	if on, err := presetEnabledCGI(ctx, c, cam.Channel, id); err != nil {
-		http.Error(w, "the camera took the delete, but reading it back failed: "+err.Error(), http.StatusBadGateway)
-		return
+		return fmt.Errorf("the camera took the delete, but reading it back failed: %v", err)
 	} else if on {
-		http.Error(w, "the camera answered OK but still has the view saved", http.StatusBadGateway)
-		return
+		return fmt.Errorf("the camera answered OK but still has the view saved")
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // presetEnabledCGI reports whether preset id is saved, by the web API.

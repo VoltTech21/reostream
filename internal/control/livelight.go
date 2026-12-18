@@ -76,7 +76,10 @@ func (b *lightBook) dropLive() {
 
 // lightPushed is the alert connection's floodlight report.
 func (s *Server) lightPushed(camera string, on bool) {
-	if was, ok := s.lights.get(camera); !ok || !was.Live || was.Lit != on {
+	switch was, ok := s.lights.get(camera); {
+	case !ok || !was.Live:
+		s.reports.add(camera, "floodlight "+onOff(on))
+	case was.Lit != on:
 		log.Printf("control: %s: the camera reports its floodlight %s", camera, onOff(on))
 	}
 	s.lights.set(camera, lightState{Known: true, Lit: on, At: time.Now(), Live: true})
@@ -129,4 +132,20 @@ func (s *Server) readLightNow(ctx context.Context, cam Camera) lightState {
 	}
 	s.lights.set(cam.Name, st)
 	return st
+}
+
+// hasFloodlight is whether a camera's connect report should mention its
+// floodlight. Every camera pushes a floodlight report (msg 291), status 0
+// on those with no light at all, so the report alone says nothing; the
+// Support block's ledCtrl does (baichuan.Support.HasFloodlight). Unknown
+// support keeps the mention rather than hide a real light.
+func (s *Server) hasFloodlight(camera string) bool {
+	cam, err := s.byName(camera)
+	if err != nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	id := s.identForView(ctx, cam)
+	return id.Support == nil || id.Support.HasFloodlight(cam.Channel)
 }

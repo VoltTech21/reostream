@@ -1,5 +1,6 @@
 {{define "body"}}
 {{template "appsettings-open" "nvr"}}
+{{template "integrations-tabs" "nvr"}}
 {{if .Error}}<p class="outcome-refused">Could not read the config: {{.Error}}</p>{{end}}
 {{$u := .URLs}}{{$p := .}}
 {{if .URLs.Open}}<p class="outcome-refused" id="open-streams">These streams have no login, so anyone on your network can watch them{{if .URLs.RTSP}}, and talk through a camera's speaker over RTSP{{end}}. Set a <code>username</code> and <code>password</code> under <code>[rtsp]</code> on the <a href="{{base}}/config">config page</a>; they then guard the RTSP and HTTP streams both.</p>{{end}}

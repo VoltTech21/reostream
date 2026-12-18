@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/VoltTech21/reostream/internal/adpcm"
 	"github.com/VoltTech21/reostream/internal/baichuan"
@@ -16,9 +17,11 @@ import (
 // kHz mono 16-bit PCM and posts it here; it is encoded to the camera's raw
 // ADPCM stream, uploaded (import audio 261 + save 262) and selected as the
 // siren sound (audio cfg audioSelect 1), the same three steps the Reolink app
-// takes. The app records at most 5 seconds, so that is the limit here too.
+// takes. The app records at most 5 seconds, but the camera takes more: an E1
+// fisheye (2026-12-08) accepted 80000 bytes of ADPCM, 10 s, and refused
+// 88000 with a 400 on the header, and played all 10 s on the siren.
 
-const soundMaxBytes = 5 * 16000 * 2
+const soundMaxBytes = 10 * 16000 * 2
 
 func (s *Server) serveSound(w http.ResponseWriter, r *http.Request) {
 	cam, err := s.byName(r.PathValue("name"))
@@ -36,7 +39,7 @@ func (s *Server) serveSound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(raw) > soundMaxBytes {
-		reply(false, "a siren sound is at most 5 seconds")
+		reply(false, "a siren sound is at most 10 seconds")
 		return
 	}
 	pcm := make([]int16, len(raw)/2)
@@ -52,6 +55,11 @@ func (s *Server) serveSound(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	if err := baichuan.UploadSound(ctx, conn, adpcm.EncodeStream(pcm)); err != nil {
+		if strings.Contains(err.Error(), "sound header") && strings.Contains(err.Error(), "400") {
+			// Refused on its size alone, before any of it was sent.
+			reply(false, "the camera refused a sound this long; try a shorter one")
+			return
+		}
 		reply(false, err.Error())
 		return
 	}

@@ -518,12 +518,12 @@ func (s *Supervisor) Validate(cams []config.Camera) error {
 		// section, and by this point the RTSP server exists.
 		cfg.RTSP = &config.RTSPConfig{}
 	}
-	// Likewise motion_topic needs an [events] broker, which this camera
-	// list does not carry: the whole file's own validation has checked
-	// that already. Without this every save from the page failed on a
-	// config that uses motion_topic.
+	// Likewise motion_topic, light_follows and sound_follows need an
+	// [events] broker, which this camera list does not carry: the whole
+	// file's own validation has checked that already. Without this every
+	// save from the page failed on a config that uses one of them.
 	for _, c := range cams {
-		if c.MotionTopic != "" {
+		if c.MotionTopic != "" || c.LightFollows != "" || c.SoundFollows != "" {
 			cfg.Events = &config.EventsConfig{MQTT: "checked with the file"}
 			break
 		}

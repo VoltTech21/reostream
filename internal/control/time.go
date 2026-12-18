@@ -332,6 +332,9 @@ type timePage struct {
 	TimeZone    int
 	TimeZoneErr string
 
+	// DST is the camera's daylight saving rule (dst.go).
+	DST dstView
+
 	// ClockDrift is how far the camera's clock is from this machine's,
 	// for a person ("in sync", "2 min 10 s fast"); DailySync the fleet's
 	// daily sync time ("" off) and LastDailySync how its last run went.
@@ -415,6 +418,12 @@ func (s *Server) readTimePage(ctx context.Context, cam Camera) timePage {
 	page.LastDailySync = dailySync.summary
 	dailySync.mu.Unlock()
 
+	if v, _, inEffect, readErr := readDST(ctx, c); readErr != nil {
+		page.DST.Err = fmt.Sprintf("could not read daylight saving: %v", readErr)
+	} else {
+		page.DST = dstViewOf(v, inEffect)
+	}
+
 	if tz, readErr := readTimeZone(ctx, c); readErr != nil {
 		page.TimeZoneErr = fmt.Sprintf("could not read the timezone: %v", readErr)
 	} else {
@@ -492,7 +501,11 @@ func applyEveryCamera(r *http.Request) bool {
 // URL: they name cameras, and values on this project do not reach URLs.
 func (s *Server) redirectFleetResults(w http.ResponseWriter, r *http.Request, cam Camera, target string, results []FleetResult) {
 	s.setFleetFlash(w, r, FleetFlash{Target: target, Results: results})
-	http.Redirect(w, r, "/cameras/"+url.PathEscape(cam.Name)+"/time", http.StatusSeeOther)
+	if fromFleet(r) {
+		http.Redirect(w, r, "/settings/time", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }
 
 // serveApplyTime is the NTP form's POST: setNTP against this camera, or,
@@ -552,7 +565,7 @@ func (s *Server) serveApplyTime(w http.ResponseWriter, r *http.Request) {
 		flash.UndoHidden = hidden
 	}
 	s.setFlash(w, r, flash)
-	http.Redirect(w, r, "/cameras/"+url.PathEscape(cam.Name)+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }
 
 // serveApplyTimezone is the timezone form's POST: setTimeZone against this
@@ -599,5 +612,5 @@ func (s *Server) serveApplyTimezone(w http.ResponseWriter, r *http.Request) {
 	// ("timezone -28800"), not a resubmittable field, and the previous
 	// value is back in the form on the page the operator lands on.
 	s.setFlash(w, r, flashFor(cam.Name+": timezone", result))
-	http.Redirect(w, r, "/cameras/"+url.PathEscape(cam.Name)+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }

@@ -82,6 +82,17 @@ func HeaderLen(class uint16) int {
 	}
 }
 
+// magicPrefix reports whether b, however short, starts as a Baichuan
+// header does.
+func magicPrefix(b []byte) bool {
+	for i := 0; i < len(b) && i < len(magicClient); i++ {
+		if b[i] != magicClient[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // DecodeHeader parses a header from the front of b and reports its length.
 func DecodeHeader(b []byte) (Header, int, error) {
 	if len(b) < 20 {

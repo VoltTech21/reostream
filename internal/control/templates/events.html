@@ -1,10 +1,13 @@
 {{define "body"}}
-{{template "appsettings-open" "events"}}
+{{template "appsettings-open" .Tab}}
+{{template "integrations-tabs" .Tab}}
 {{template "flash" .Flash}}
+{{if eq .Tab "ha"}}
 <section>
-<div class="sec-head"><h2>Camera alerts</h2></div>
-<p class="hint">Each camera's own motion, person, vehicle and animal detections, sent the moment they happen.</p>
+<div class="sec-head"><h2>Home Assistant</h2></div>
+<p class="hint">Each camera's own motion, person, vehicle and animal detections over MQTT, the moment they happen, and the cameras as Home Assistant devices.</p>
 <form method="post" action="{{base}}/settings/events" class="events-form">
+<input type="hidden" name="tab" value="ha">
 <label class="field"><span class="label">MQTT broker{{template "info" "host:port. Topics: prefix/camera/motion, /person, /vehicle, /animal (ON or OFF, retained) and prefix/camera/event (JSON)."}}</span><input type="text" name="mqtt" value="{{.Events.MQTT}}" placeholder="192.168.1.10:1883"></label>
 <div class="events-row">
 <label class="field"><span class="label">MQTT user</span><input type="text" name="mqtt_user" value="{{.Events.MQTTUser}}" autocomplete="off"></label>
@@ -12,20 +15,104 @@
 <label class="field"><span class="label">Topic prefix</span><input type="text" name="prefix" value="{{.Events.Prefix}}" placeholder="reostream"></label>
 </div>
 <label class="every"><input type="checkbox" name="ha_discovery" value="1"{{if .Events.HADiscovery}} checked{{end}}> Add the cameras to Home Assistant{{template "info" "MQTT discovery: each camera becomes a Home Assistant device with its motion, person, vehicle and animal sensors, or a battery camera's motion and battery level. Needs the MQTT broker above to be the one Home Assistant uses."}}</label>
-<label class="every"><input type="checkbox" name="update_check" value="1"{{if .Events.ChecksForUpdates}} checked{{end}}> Show new reostream versions in Home Assistant{{template "info" "reostream appears in Home Assistant with an update entity, so a new release shows under Settings > Updates with its notes. It reads the latest release from GitHub four times a day, the only call reostream makes to the internet. Untick to stop it."}}</label>
-<label class="field"><span class="label">Frigate{{template "info" "An object the camera sees becomes a Frigate event, with its recording, on the camera of the same name."}}</span><input type="text" name="frigate" value="{{.Events.Frigate}}" placeholder="http://192.168.1.10:5000"></label>
-<label class="every"><input type="checkbox" name="frigate_motion" value="1"{{if .Events.FrigateMotion}} checked{{end}}> Also send plain motion to Frigate</label>
+<label class="every"><input type="checkbox" name="update_check" value="1"{{if .Events.ChecksForUpdates}} checked{{end}}> Show new reostream versions in Home Assistant{{template "info" "reostream appears in Home Assistant with an update entity, so a new release shows under Settings > Updates with its notes. It reads the latest release from GitHub four times a day. Untick to stop it."}}</label>
 <div class="buttonrow"><button type="submit">Save</button></div>
 </form>
 </section>
+{{else if eq .Tab "frigate"}}{{$k := .Events.NVRKind}}
 <section>
-<div class="sec-head"><h2>Recent</h2></div>
+<div class="sec-head"><h2>Your NVR</h2></div>
+<p class="hint">The recorder whose detections can drive a floodlight, a sound or a mark, anywhere a setting offers camera or NVR. It is heard over the MQTT broker on the Home Assistant tab{{if not .Events.MQTT}}, which is not set yet{{end}}.</p>
+<form method="post" action="{{base}}/settings/events" class="events-form nvr-form">
+<input type="hidden" name="tab" value="frigate">
+<div class="segmented" role="radiogroup" aria-label="Your NVR">
+<label><input type="radio" name="nvr" value="frigate"{{if eq $k "frigate"}} checked{{end}}><span>Frigate</span></label>
+<label><input type="radio" name="nvr" value="blueiris"{{if eq $k "blueiris"}} checked{{end}}><span>Blue Iris</span></label>
+<label><input type="radio" name="nvr" value="homeassistant"{{if eq $k "homeassistant"}} checked{{end}}><span>Home Assistant</span></label>
+<label><input type="radio" name="nvr" value="other"{{if eq $k "other"}} checked{{end}}><span>Other</span></label>
+</div>
+<div data-nvr="frigate"{{if ne $k "frigate"}} hidden{{end}}>
+<p class="hint">Frigate is heard on its own topics: every object with its label and zone. Its address also turns each object a camera sees itself into a Frigate event, with its recording, on the Frigate camera of the same name.</p>
+<label class="field"><span class="label">Frigate address</span><input type="text" name="frigate" value="{{.Events.Frigate}}" placeholder="http://192.168.1.10:5000"></label>
+<label class="every"><input type="checkbox" name="frigate_motion" value="1"{{if .Events.FrigateMotion}} checked{{end}}> Also send plain motion to Frigate</label>
+</div>
+<div data-nvr="other"{{if eq $k "frigate"}} hidden{{end}}>
+<label class="field"><span class="label">Topic{{template "info" "Where your NVR publishes each camera's alerts. {camera} is its name for the camera; a camera page lets you pick that name when it differs."}}</span><input type="text" name="nvr_topic" value="{{.Events.NVRTopic}}" placeholder="{{.Events.NVRTopicFor}}" data-default-blueiris="BlueIris/{camera}/alert" data-default-homeassistant="nvr/{camera}/alert" data-default-other="nvr/{camera}/alert"></label>
+<div data-nvr="blueiris"{{if ne $k "blueiris"}} hidden{{end}}>
+<p class="hint">In Blue Iris, for each camera: Camera settings, Alerts, On alert, add an MQTT action. Topic <span class="mono">BlueIris/&amp;CAM/alert</span>, payload <span class="mono">&amp;MEMO</span>, which carries what its AI saw (person:87%). Then On reset, the same topic with payload <span class="mono">OFF</span>. Without the reset, an alert counts for a minute.</p>
+</div>
+<div data-nvr="homeassistant"{{if ne $k "homeassistant"}} hidden{{end}}>
+<p class="hint">In Home Assistant, an automation on whatever detects (a binary sensor, an NVR integration) with the action MQTT: Publish, topic <span class="mono">nvr/driveway/alert</span>, payload <span class="mono">ON</span> or a label like <span class="mono">person</span>, then <span class="mono">OFF</span> when it clears.</p>
+</div>
+<p class="hint">Payloads read: ON or OFF; a label (person); labels with scores (person:87%,car:61%); or JSON with "on" and "label". An alert with no label counts as "any alert".</p>
+</div>
+<div class="buttonrow"><button type="submit">Save</button></div>
+</form>
+</section>
+{{if .Marks}}
+<section>
+<div class="sec-head"><h2>Also mark</h2><span class="sec-where">reostream</span></div>
+<p class="hint">When a camera detects something, mark the cameras ticked beside it for as long as it lasts: each gets <span class="mono">{{if .Events.Prefix}}{{.Events.Prefix}}{{else}}reostream{{end}}/&lt;camera&gt;/marked</span> ON over MQTT, a webhook, and a Frigate event when the Frigate address is set. Nothing is written to the cameras. A camera being marked does not pass it on, so two cameras can mark each other.</p>
+<form method="post" action="{{base}}/settings/events" class="events-form">
+<input type="hidden" name="tab" value="marks">
+<table class="nvr-table marks-table">
+<tr><th>When</th><th>detects, as seen by</th><th>also mark</th></tr>
+{{range .Marks}}{{$n := .Name}}
+<tr><td class="mono">{{$n}}</td>
+<td>{{if .CanNVR}}<div class="segmented" role="radiogroup" aria-label="{{$n}} detections by">
+<label><input type="radio" name="by.{{$n}}" value="camera"{{if not .ByNVR}} checked{{end}}><span>camera</span></label>
+<label><input type="radio" name="by.{{$n}}" value="nvr"{{if .ByNVR}} checked{{end}}><span>NVR</span></label>
+</div>{{else}}<span class="hint">camera</span>{{end}}</td>
+<td><div style="display:flex;flex-wrap:wrap;gap:4px 14px">{{range .Others}}<label class="inline-check"><input type="checkbox" name="mark.{{$n}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Name}}</label>{{end}}</div></td></tr>
+{{end}}
+</table>
+<div class="buttonrow"><button type="submit">Save</button></div>
+</form>
+</section>
+{{end}}
+<script>
+(function () {
+  var f = document.querySelector('form.nvr-form');
+  if (!f) return;
+  var topic = f.querySelector('input[name="nvr_topic"]');
+  f.querySelectorAll('input[name="nvr"]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      var k = f.querySelector('input[name="nvr"]:checked').value;
+      f.querySelector('[data-nvr="frigate"]').hidden = k !== 'frigate';
+      f.querySelector('[data-nvr="other"]').hidden = k === 'frigate';
+      ['blueiris', 'homeassistant'].forEach(function (n) { f.querySelector('[data-nvr="' + n + '"]').hidden = k !== n; });
+      if (topic && topic.hasAttribute('data-default-' + k)) topic.placeholder = topic.getAttribute('data-default-' + k);
+    });
+  });
+})();
+</script>
+{{else if eq .Tab "webhooks"}}
+<section>
+<div class="sec-head"><h2>Webhooks</h2></div>
+<p class="hint">Every camera event POSTed to each URL. A Discord webhook gets a line of text in Discord's own shape, as does ntfy (ntfy.sh, or your own server written as ntfy+http://host/topic); anything else gets JSON: {"camera", "kind", "on", "time"}, the same as the MQTT event topic.</p>
+<form method="post" action="{{base}}/settings/events" class="events-form">
+<input type="hidden" name="tab" value="webhooks">
+<label class="field"><span class="label">URLs, one per line</span><textarea name="webhooks" rows="3" placeholder="https://discord.com/api/webhooks/...&#10;http://192.168.1.10:5678/webhook/cameras">{{range .Events.Webhooks}}{{.}}
+{{end}}</textarea></label>
+<div class="events-row">
+<label class="field"><span class="label">Only these kinds</span><input type="text" name="webhook_kinds" value="{{range $i, $k := .Events.WebhookKinds}}{{if $i}}, {{end}}{{$k}}{{end}}" placeholder="every kind (person, vehicle, visitor, ...)"></label>
+</div>
+<label class="every"><input type="checkbox" name="webhook_ends" value="1"{{if .Events.WebhookEnds}} checked{{end}}> Also send when each one ends</label>
+<div class="buttonrow"><button type="submit">Save</button></div>
+</form>
+</section>
+{{else}}
+<section>
+<div class="sec-head"><h2>Recent events</h2></div>
+<p class="hint">What the cameras reported, newest first, and where each was sent.</p>
 <ol class="ev-list" id="ev-list"><li class="hint">Nothing yet.</li></ol>
 </section>
+{{end}}
 {{template "appsettings-close"}}
 <script>
 (function () {
   var list = document.getElementById('ev-list');
+  if (!list) return;
   function draw(evs) {
     if (!evs || !evs.length) return;
     list.innerHTML = '';
@@ -37,7 +124,7 @@
       li.children[0].textContent = t.toLocaleTimeString();
       li.children[1].textContent = e.camera;
       li.children[2].className = 'kd kind-' + (e.kind === 'person' ? 'people' : e.kind);
-      li.children[3].textContent = e.kind + (e.on ? '' : ' ended');
+      li.children[3].textContent = (e.kind === 'marked' ? 'marked by ' + e.from : e.kind) + (e.on ? '' : ' ended');
       li.children[4].textContent = e.note || '';
       list.appendChild(li);
     });

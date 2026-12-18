@@ -53,6 +53,7 @@
       headers: {'Accept': 'text/html'},
       credentials: 'same-origin'
     }).then(function (resp) {
+      if (resp.status === 401 && resp.headers.get('X-Signed-Out') && window.reostreamSignedOut) window.reostreamSignedOut();
       if (!resp.ok) return resp.text().then(function (t) { throw new Error(t.trim() || ('status ' + resp.status)); });
       return resp.text();
     }).then(function (html) {

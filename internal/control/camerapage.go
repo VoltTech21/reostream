@@ -68,7 +68,9 @@ type cameraPage struct {
 	Clips clipsView
 
 	// PTZ is the Live tab's presets and the Pan, tilt, zoom settings.
-	PTZ   ptzView
+	PTZ ptzView
+	// ONVIF is the PTZ tab's Frigate block (onvifpage.go).
+	ONVIF onvifView
 	Track autoTrackView
 
 	// NetPort is the Network services section.
@@ -76,6 +78,9 @@ type cameraPage struct {
 
 	// CGIErr is a failure opening the CGI session a category reads over.
 	CGIErr string
+	// WebOff is a camera whose web page (HTTP and HTTPS) is off, which
+	// this category's settings need; the page offers to turn it on.
+	WebOff bool
 
 	// Defaults is the camera's own factory value for a field, keyed by the
 	// field's primary XPath, where the camera reported one. See defaults.go.
@@ -162,9 +167,27 @@ type cameraPage struct {
 	// FloodlightMode, what it does by itself, shown beside them.
 	FloodlightBC   bool
 	FloodlightMode string
+	// LightControl is who drives the light, camera or Frigate, with the
+	// rule's fields; HasLightControl offers the switch (lightcontrol.go).
+	LightControl    lightControlView
+	HasLightControl bool
+	// SoundControl is the Audio page's sound on detection (soundcontrol.go).
+	SoundControl    soundControlView
+	HasSoundControl bool
+	// Replies are the camera's quick replies (replies.go); ReplyOnPress and
+	// ReplyWait its doorbell auto reply, from the config.
+	Replies      []replyInfo
+	ReplyOnPress string
+	ReplyWait    int
 	// HasSiren is the Support block's audioAlarm: the Live tab offers the
 	// siren button.
 	HasSiren bool
+	// Doorbell is a camera that says it is one, or has been pressed, or
+	// already has an auto reply set: Quick replies and the auto reply are
+	// offered on it alone, as in Reolink's app.
+	Doorbell bool
+	// NoCard is a camera that answered for its SD card with none in it.
+	NoCard bool
 	// HasStitch is the Support block's binoCfg: the camera has two lenses
 	// and a seam between them. Measured as the exact inverse of fishEye on
 	// this fleet, which is the physical fact -- one lens has no seam, two
@@ -184,6 +207,8 @@ type cameraPage struct {
 	// the camera refuses by being refused; GetEnc answers that properly,
 	// per resolution. See encoding.go.
 	Encoding encodingPage
+	// ISP is the image page's exposure and color (isp.go).
+	ISP ispPage
 
 	// Siren is the camera's own noise: speaker volume, and whether it makes
 	// a sound when it sees something. Read on the same CGI session. Two
@@ -404,7 +429,6 @@ func (s *Server) serveCamera(w http.ResponseWriter, r *http.Request) {
 		StreamURLs: s.streamURLsFor(r, cam),
 	}
 	page.Head = s.camHeadFor(r.Context(), cam, "live", "")
-	page.CopyURLs = s.copyURLsFor(r, cam)
 	// A battery camera is not woken for its page being opened (see
 	// identForView): its support block is the one read last, and the
 	// floodlight and presets are not read unless asked for (?presets=1,
@@ -414,6 +438,9 @@ func (s *Server) serveCamera(w http.ResponseWriter, r *http.Request) {
 	id := s.identForView(r.Context(), cam)
 	page.Support = id.Support
 	page.ZoomOffer = s.zoomOffer(cam, id)
+	if s.isDoorbell(cam, page.Support) {
+		page.Replies = s.replies(cam.Name)
+	}
 	page.Dewarp = page.Support != nil && page.Support.HasFishEye(0)
 	// The floodlight quick action, only on a camera that says it has one.
 	// A battery camera's is offered unread, so that opening the page does
@@ -574,6 +601,11 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 	page.Title = cam.Name + " · " + page.Head.CatLabel
 	page.Cat = cat
 	page.Support = s.identFor(r.Context(), cam).Support
+	// Hidden only on a positive no, as the floodlight is.
+	page.HasSiren = page.Support == nil || page.Support.HasSiren()
+	if cat == "streams" {
+		page.CopyURLs = s.copyURLsFor(r, cam)
+	}
 
 	for _, g := range groups() {
 		if slices.Contains(catGroups[cat], g.Title) {
@@ -590,6 +622,16 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 			defer conn.Close()
 			s.readGroups(ctx, conn, &page)
 			s.readSchedule(ctx, conn, &page, cat)
+			// A standalone camera with no card: its SD recording settings
+			// are shown greyed rather than offered. Only on a clear
+			// answer; a recorder's channel records to the recorder's
+			// disks, which this does not ask about.
+			if cat == "record" && cam.Channel == 0 && !isRecorderConn(conn) {
+				rctx, rcancel := context.WithTimeout(ctx, readTimeout)
+				doc, status, err := baichuan.ReadConfig(rctx, conn, baichuan.ConfigMessages["sdcard"])
+				rcancel()
+				page.NoCard = err == nil && status == 200 && !hasCard(doc)
+			}
 			if cat == "detect" {
 				s.readZone(ctx, conn, &page)
 			}
@@ -612,6 +654,7 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	if cat == "ptz" {
+		page.ONVIF = s.onvifViewFor(r, cam)
 		ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 		page.PTZ = s.readGuard(ctx, cam)
 		cancel()
@@ -626,7 +669,7 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The CGI-side controls, each only on the category that shows it.
-	needCGI := map[string]bool{"streams": true, "view": true, "stitch": true, "lights": true, "audio": true}[cat]
+	needCGI := map[string]bool{"image": true, "streams": true, "view": true, "stitch": true, "lights": true, "audio": true}[cat]
 	// opened is the lights page's web API session, when it has one, for
 	// the block below to use rather than log in twice.
 	var opened *cgi.Client
@@ -658,6 +701,10 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 			// The speaker and siren groups above are Baichuan blocks and
 			// already drawn; a camera with no web API is not an error
 			// here.
+		} else if cgiErr != nil && cgi.Unreachable(cgiErr) && cam.UID == "" && cam.Channel == 0 {
+			// The camera's web API is off. reostream can turn it on over
+			// the media port; the page offers that rather than an error.
+			page.WebOff = true
 		} else if cgiErr != nil {
 			page.CGIErr = fmt.Sprintf("could not connect: %v", cgiErr)
 		} else {
@@ -696,9 +743,26 @@ func (s *Server) serveCameraSettings(w http.ResponseWriter, r *http.Request) {
 					} else {
 						page.FloodlightCurrent = floodlightState(mode, state)
 					}
+					page.LightControl, page.HasLightControl = s.lightControlFor(cam.Name)
 				}
+			case "image":
+				page.ISP = readISPPage(ctx, c, cam.Channel)
 			case "audio":
 				page.Siren = readSiren(ctx, c, cam.Channel)
+				// Only where there is a speaker to play the clip through:
+				// the clip and the replies go out over talk, so it is the
+				// talk speaker that counts, not the siren (an RLC-811A has
+				// a siren and no talk).
+				if page.Siren.Have && (page.Support == nil || page.Support.CanTalkOn(cam.Channel)) {
+					page.SoundControl, page.HasSoundControl = s.soundControlFor(cam.Name)
+					page.Doorbell = s.isDoorbell(cam, page.Support)
+					page.Replies = s.replies(cam.Name)
+					if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil {
+						if raw, ok := cameraNamed(cfg, cam.Name); ok {
+							page.ReplyOnPress, page.ReplyWait = raw.ReplyOnPress, raw.ReplyWait
+						}
+					}
+				}
 				if enc, err := readEncoding(ctx, c, cam.Channel); err == nil {
 					page.Encoding = enc
 				}
@@ -732,6 +796,9 @@ func (s *Server) readGroups(ctx context.Context, conn *baichuan.Conn, page *came
 			continue
 		}
 		if g.NeedsFTP && page.Support != nil && page.Support.LacksFTP() {
+			continue
+		}
+		if g.NeedsSiren && page.Support != nil && !page.Support.HasSiren() {
 			continue
 		}
 		pair, doc, failReason := resolveGroupBlock(ctx, conn, g)
@@ -829,4 +896,22 @@ func (p cameraPage) ResetLabel(f Field, def string) string {
 // isHEVC reports an H.265 stream, which some browsers decode and some do not.
 func isHEVC(codec string) bool {
 	return strings.EqualFold(codec, "H265") || strings.EqualFold(codec, "HEVC")
+}
+
+// isDoorbell is a camera reostream can tell is a doorbell: its Support
+// block says so (doorbellVersion), a press has been seen since start, or
+// an auto reply is already set for it.
+func (s *Server) isDoorbell(cam Camera, sup *baichuan.Support) bool {
+	if sup != nil && sup.IsDoorbell(cam.Channel) {
+		return true
+	}
+	if s.relay.sawPress(cam.Name) {
+		return true
+	}
+	if cfg, err := config.LoadRaw(s.opts.ConfigPath); err == nil {
+		if raw, ok := cameraNamed(cfg, cam.Name); ok && raw.ReplyOnPress != "" {
+			return true
+		}
+	}
+	return false
 }

@@ -109,16 +109,19 @@ func TestTheManagerFollowsTheConfig(t *testing.T) {
 	l.Close()
 }
 
-// Only a camera whose motion can reach reostream gets a sensor: its own
-// connection, or a motion_topic; one behind an NVR without one does not.
+// Only a camera whose motion can reach reostream gets a sensor: a wired
+// camera, on its own or behind an NVR (the recorder's alert connection
+// carries it), or one with a motion_topic. A battery camera behind a hub
+// without one does not.
 func TestReportsMotion(t *testing.T) {
 	for _, tc := range []struct {
 		c    config.Camera
 		want bool
 	}{
 		{config.Camera{Name: "own"}, true},
-		{config.Camera{Name: "nvr", Channel: 3}, false},
-		{config.Camera{Name: "nvr_topic", Channel: 3, MotionTopic: "frigate/nvr/motion"}, true},
+		{config.Camera{Name: "nvr", Channel: 3}, true},
+		{config.Camera{Name: "hub_battery", Channel: 1, Battery: true}, false},
+		{config.Camera{Name: "hub_topic", Channel: 1, Battery: true, MotionTopic: "frigate/hub/motion"}, true},
 	} {
 		if got := reportsMotion(tc.c); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.c.Name, got, tc.want)

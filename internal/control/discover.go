@@ -81,6 +81,12 @@ type DiscoveredCamera struct {
 	UID     string
 	Asleep  bool
 	Battery int
+	// OnRecorder is set when this camera, found on its own address, is
+	// also a channel (OnChannel) on an NVR or Home Hub the same scan found.
+	// It is then offered unticked, so the default adds it once, through
+	// the recorder.
+	OnRecorder string
+	OnChannel  int
 	// Suggested is a starting point for the name field, not a decision.
 	// Derived from the address, so it carries nothing the operator did not
 	// already give us -- see suggestedName.
@@ -482,6 +488,17 @@ func (s *Server) endSweep() {
 // written with an explicit non-default port.
 func configuredHosts(configPath string) map[string]bool {
 	out := make(map[string]bool)
+	for host := range configuredChannels(configPath) {
+		out[host] = true
+	}
+	return out
+}
+
+// configuredChannels is configuredHosts with, for each host, the channels
+// the config already has on it, so a recorder's remaining channels can
+// still be offered.
+func configuredChannels(configPath string) map[string]map[int]bool {
+	out := make(map[string]map[int]bool)
 	if configPath == "" {
 		return out
 	}
@@ -497,7 +514,10 @@ func configuredHosts(configPath string) map[string]bool {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
-		out[host] = true
+		if out[host] == nil {
+			out[host] = make(map[int]bool)
+		}
+		out[host][cam.Channel] = true
 	}
 	return out
 }
@@ -528,18 +548,29 @@ func (s *Server) discover(ctx context.Context, ranges []netip.Prefix, user, pass
 
 	var res DiscoverResult
 	labels := make([]string, 0, len(ranges))
-	known := configuredHosts(s.opts.ConfigPath)
+	added := configuredChannels(s.opts.ConfigPath)
+	known := make(map[string]bool, len(added))
+	for host := range added {
+		known[host] = true
+	}
 	seen := make(map[string]bool)
 	var candidates []string
 	for _, p := range ranges {
 		labels = append(labels, p.String())
 		res.Scanned += len(hostsIn(p))
 		for _, host := range s.sweepRange(ctx, p) {
-			if known[host] || seen[host] {
-				if known[host] {
-					res.Configured++
-				}
+			if seen[host] {
 				continue
+			}
+			// A configured address the probe guard lets through is an NVR
+			// or Home Hub: probing it lists channels and opens no video,
+			// and its channels not yet added are still worth offering.
+			if known[host] {
+				if _, blocked := s.alreadyStreaming(host); blocked {
+					res.Configured++
+					seen[host] = true
+					continue
+				}
 			}
 			seen[host] = true
 			candidates = append(candidates, host)
@@ -595,10 +626,62 @@ func (s *Server) discover(ctx context.Context, ranges []netip.Prefix, user, pass
 			res.NotReolink++
 			continue
 		}
+		if have := added[f.Address]; have != nil {
+			if !markAdded(&f.Report, have) {
+				res.Configured++
+				continue
+			}
+		}
 		kept = append(kept, f)
 	}
+	linkToRecorders(kept)
 	res.Found = append(kept, battery...)
 	return res
+}
+
+// markAdded flags the recorder channels in have, and reports whether any
+// channel is left to add. A configured address that failed its probe, or
+// turned out not to be a recorder after all, has nothing to offer: it is
+// already in the config, and its own page is where to look at it.
+func markAdded(rep *CameraReport, have map[int]bool) bool {
+	if !rep.Recorder || rep.Err != "" {
+		return false
+	}
+	left := false
+	for i := range rep.RecorderCams {
+		c := &rep.RecorderCams[i]
+		c.Added = have[c.Channel]
+		left = left || !c.Added
+	}
+	return left
+}
+
+// linkToRecorders marks each camera found on its own address that is also
+// on a recorder in found. A recorder lists its cameras by the name each
+// camera has, so the camera's own name is what ties the two; a name two
+// channels share ties nothing.
+func linkToRecorders(found []DiscoveredCamera) {
+	type place struct {
+		addr string
+		ch   int
+	}
+	byName := map[string][]place{}
+	for _, f := range found {
+		for _, c := range f.Report.RecorderCams {
+			if n := strings.ToLower(strings.TrimSpace(c.Name)); n != "" {
+				byName[n] = append(byName[n], place{f.Address, c.Channel})
+			}
+		}
+	}
+	for i := range found {
+		f := &found[i]
+		if f.Report.Recorder || f.Report.Err != "" || f.UID != "" {
+			continue
+		}
+		if p := byName[strings.ToLower(strings.TrimSpace(f.Report.DeviceName))]; len(p) == 1 {
+			f.OnRecorder, f.OnChannel = p[0].addr, p[0].ch
+		}
+	}
 }
 
 // searchBattery sends the battery-camera search to every host in ranges
@@ -788,7 +871,7 @@ func (s *Server) renderCard(w http.ResponseWriter, r *http.Request, cam Discover
 }
 
 // nameFor is the name a found camera is offered under: its own name, the
-// one the Reolink app shows ("Pano Parking" becomes pano_parking), so
+// one the Reolink app shows ("Back Yard" becomes back_yard), so
 // reostream takes the camera's name rather than the other way round; the
 // address-based one only when the camera has none or could not be read.
 func nameFor(rep CameraReport, addr string) string {

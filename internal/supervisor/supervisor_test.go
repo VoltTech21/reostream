@@ -292,6 +292,21 @@ func TestValidateAcceptsAMotionTopicCamera(t *testing.T) {
 	}
 }
 
+// The same for light_follows and sound_follows: with either, every save
+// from the page (the camera order included) failed on "needs an [events]
+// section with mqtt" though the file had one.
+func TestValidateAcceptsLightAndSoundRules(t *testing.T) {
+	s := New(nil, nil)
+	for _, cam := range []config.Camera{
+		{Name: "yard", Address: "192.0.2.12", Streams: []string{"main"}, LightFollows: "yard", LightHours: "dark"},
+		{Name: "yard", Address: "192.0.2.12", Streams: []string{"main"}, SoundFollows: "yard"},
+	} {
+		if err := s.Validate([]config.Camera{cam}); err != nil {
+			t.Errorf("Validate(%+v) = %v", cam, err)
+		}
+	}
+}
+
 // A zoom stream that neither Baichuan nor the camera's RTSP served waits
 // zoomRetry, not the usual backoff: the main stream slots it is waiting on
 // do not free up in seconds, and each attempt is another login.

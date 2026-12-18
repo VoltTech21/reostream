@@ -41,7 +41,7 @@ docker logs reostream
 
 Host networking lets reostream see your real network: it finds cameras on its own
 (battery ones too), and cameras can upload clips to it. Where you can't use it, map the
-ports instead: `-p 8560:8560 -p 8561:8561 -p 8562:8562 -p 2121-2131:2121-2131`.
+ports instead: `-p 8560:8560 -p 8561:8561 -p 8562:8562 -p 2121-2131:2121-2131` (plus `-p 8563:8563` if you turn on ONVIF for Frigate PTZ).
 
 1. The log prints a one-time token. Open `http://<host>:8562/claim` and paste it.
 2. Keep the password it gives you.

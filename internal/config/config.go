@@ -63,6 +63,64 @@ type Camera struct {
 	// wakes it for the motion so its presence stream carries it live.
 	MotionTopic string `toml:"motion_topic"`
 
+	// LightFollows names a Frigate camera whose detections, heard on the
+	// [events] broker, light this camera's floodlight: on while a matching
+	// object is in view and LightHold seconds after the last one leaves.
+	// It lets Frigate decide what is worth lighting instead of the
+	// camera's own detection, which on a parking lot lights for every car
+	// on the road. Set the camera's own light to off so the two do not
+	// both drive it. reostream only puts out a light it lit, so a light
+	// someone switched on by hand stays on.
+	LightFollows string `toml:"light_follows"`
+	// LightLabels are the Frigate labels that light it; person when empty.
+	LightLabels []string `toml:"light_labels"`
+	// LightZones, when set, light it only for an object in one of these
+	// Frigate zones; empty is anywhere in the picture.
+	LightZones []string `toml:"light_zones"`
+	// LightHold is how long the light stays on after the last matching
+	// object leaves, in seconds; 60 when 0.
+	LightHold int `toml:"light_hold"`
+	// LightHours limits it to a time of day, "HH:MM-HH:MM" on this
+	// machine's clock (set TZ in a container), and may wrap midnight:
+	// "17:00-07:00". "dark" is while the camera's own light sensor has
+	// it at night, as the camera's own trigger works. Empty is any time.
+	LightHours string `toml:"light_hours"`
+	// LightControl is who drives the light: "frigate" (the default when
+	// light_follows is set) or "camera", which hands it back to the
+	// camera's own trigger and keeps the light_* lines for switching back.
+	LightControl string `toml:"light_control"`
+
+	// SoundFollows names a Frigate camera whose detections play this
+	// camera's saved clip through its speaker, over talk, rather than the
+	// camera's own siren on its own detection. The clip is uploaded on the
+	// camera's Audio page. One play per object, then SoundCooldown.
+	SoundFollows string   `toml:"sound_follows"`
+	SoundLabels  []string `toml:"sound_labels"`
+	SoundZones   []string `toml:"sound_zones"`
+	// SoundHours is as LightHours, "dark" included.
+	SoundHours string `toml:"sound_hours"`
+	// SoundCooldown is the least time between two plays, in seconds; 60
+	// when 0.
+	SoundCooldown int `toml:"sound_cooldown"`
+	// SoundControl is as LightControl: "camera" pauses the rule.
+	SoundControl string `toml:"sound_control"`
+
+	// AlsoMark names other cameras marked whenever this one detects
+	// something: each gets prefix/<camera>/marked ON with the webhooks
+	// told, and a Frigate event when [events] frigate is set, for as long
+	// as the detection lasts. A camera that is being marked does not pass
+	// it on, so two cameras that mark each other do not loop.
+	AlsoMark []string `toml:"also_mark"`
+	// MarkBy is whose detections mark them: "nvr" (the [events] nvr's,
+	// the default when it is heard over MQTT) or "camera" (its own).
+	MarkBy string `toml:"mark_by"`
+
+	// ReplyOnPress names a quick reply (uploaded on the Audio page) that a
+	// doorbell plays when its button is pressed and nobody answers within
+	// ReplyWait seconds; 0 plays it at once. Empty is off.
+	ReplyOnPress string `toml:"reply_on_press"`
+	ReplyWait    int    `toml:"reply_wait"`
+
 	// AlwaysOn keeps a battery camera (see Sleeps) streaming around the
 	// clock, like a wired camera, instead of sleeping between viewers and
 	// motion. Only for a battery camera on constant power: on its battery
@@ -177,7 +235,37 @@ type Config struct {
 	Events  *EventsConfig  `toml:"events"`
 	Clock   *ClockConfig   `toml:"clock"`
 	HomeKit *HomeKitConfig `toml:"homekit"`
+	ONVIF   *ONVIFConfig   `toml:"onvif"`
 	Cameras []Camera       `toml:"camera"`
+}
+
+// ONVIFConfig serves ONVIF device, media and PTZ, so Frigate can steer the
+// PTZ cameras (docs/design/onvif-ptz.md). The section being there turns it
+// on; it is off otherwise. The login is the [rtsp] one.
+type ONVIFConfig struct {
+	// Listen is where it serves; 0.0.0.0:8563 when empty.
+	Listen string
+	// AllowNoPassword serves it with no [rtsp] login. Anyone who can reach
+	// the port can then move the cameras and change their presets.
+	AllowNoPassword bool `toml:"allow_no_password"`
+}
+
+// ONVIFOpen is ONVIF letting any request in: allow_no_password with no
+// [rtsp] login to check. With a login set, it is always checked.
+func (c *Config) ONVIFOpen() bool {
+	if c.ONVIF == nil || !c.ONVIF.AllowNoPassword {
+		return false
+	}
+	_, _, ok := c.RTSP.Credentials()
+	return !ok
+}
+
+// ListenAddr is Listen, or the default.
+func (o *ONVIFConfig) ListenAddr() string {
+	if o.Listen != "" {
+		return o.Listen
+	}
+	return "0.0.0.0:8563"
 }
 
 // HomeKitConfig puts the cameras in Apple's Home app (#32). The section
@@ -232,9 +320,23 @@ type EventsConfig struct {
 	// Frigate is Frigate's API, e.g. "http://192.0.2.5:5000": an object the
 	// camera sees becomes a Frigate event on the camera of the same name.
 	Frigate string
+	// FrigatePrefix is Frigate's MQTT topic_prefix, which light_follows
+	// listens under; "frigate" when empty.
+	FrigatePrefix string `toml:"frigate_prefix"`
 	// FrigateMotion also sends plain motion to Frigate, which finds motion
 	// itself, so it is off unless asked for.
 	FrigateMotion bool `toml:"frigate_motion"`
+	// NVR is the recorder whose detections light_follows, sound_follows
+	// and also_mark listen to: "frigate" (the default), "blueiris",
+	// "homeassistant" or "other". Frigate is heard on its own topics;
+	// the others on NVRTopic.
+	NVR string `toml:"nvr"`
+	// NVRTopic is where a recorder other than Frigate reports each
+	// camera's alerts, with {camera} standing for its name for the camera.
+	// The payload is ON or OFF, the label alone ("person"), labels with
+	// scores as Blue Iris's &MEMO gives them ("person:87%,car:61%"), or
+	// JSON with "on" and "label". Empty takes the recorder's default.
+	NVRTopic string `toml:"nvr_topic"`
 	// HADiscovery announces each camera to Home Assistant over MQTT
 	// discovery, so it appears there as a device with its sensors. It
 	// needs MQTT set.
@@ -244,6 +346,41 @@ type EventsConfig struct {
 	// The release read is the only call reostream makes to the internet;
 	// false keeps it from making it.
 	UpdateCheck *bool `toml:"update_check"`
+	// Webhooks are URLs each camera event is POSTed to as JSON, the same
+	// body as prefix/camera/event: {"camera", "kind", "on", "time"}.
+	Webhooks []string `toml:"webhooks"`
+	// WebhookKinds limits the webhooks to these kinds (motion, person,
+	// vehicle, animal, visitor, ...); empty is every kind. WebhookEnds also
+	// sends each kind ending, not only starting.
+	WebhookKinds []string `toml:"webhook_kinds"`
+	WebhookEnds  bool     `toml:"webhook_ends"`
+}
+
+// NVRKinds are the recorders [events] nvr names.
+var NVRKinds = []string{"frigate", "blueiris", "homeassistant", "other"}
+
+// NVRKind is nvr with its default.
+func (e EventsConfig) NVRKind() string {
+	if e.NVR == "" {
+		return "frigate"
+	}
+	return e.NVR
+}
+
+// NVRTopicFor is the topic pattern a recorder other than Frigate is heard
+// on: nvr_topic, or the recorder's default. Blue Iris's is what its alert
+// action is told to publish; Home Assistant's is for an automation to.
+func (e EventsConfig) NVRTopicFor() string {
+	if e.NVRTopic != "" {
+		return e.NVRTopic
+	}
+	switch e.NVRKind() {
+	case "blueiris":
+		return "BlueIris/{camera}/alert"
+	case "homeassistant", "other":
+		return "nvr/{camera}/alert"
+	}
+	return ""
 }
 
 // ChecksForUpdates reports update_check: on unless set false.
@@ -443,6 +580,19 @@ func LoadRaw(path string) (*Config, error) {
 // harmless redundancy, it is two runners that will fight for one session
 // and the loser blocks the winner until the camera times the session out.
 func (c *Config) Validate() error {
+	if c.Events != nil {
+		if e := c.Events; e.NVR != "" && !slices.Contains(NVRKinds, e.NVR) {
+			return fmt.Errorf("[events] nvr is %q; use %s", e.NVR, strings.Join(NVRKinds, ", "))
+		}
+		if t := c.Events.NVRTopic; t != "" && (!strings.Contains(t, "{camera}") || strings.ContainsAny(t, "#+")) {
+			return fmt.Errorf("[events] nvr_topic %q needs {camera} where the camera's name goes, and no wildcards", t)
+		}
+		for _, u := range c.Events.Webhooks {
+			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				return fmt.Errorf("[events] webhooks: %q is not an http or https URL", u)
+			}
+		}
+	}
 	if c.Control != nil && c.Control.Listen != "" &&
 		c.Control.Password == "" && !c.Control.AllowNoPassword {
 		return fmt.Errorf("control: listen is set with no password; set one or set allow_no_password = true")
@@ -459,6 +609,12 @@ func (c *Config) Validate() error {
 		// first colon, so a colon in the username can never match.
 		if strings.Contains(r.Username, ":") {
 			return fmt.Errorf("rtsp: username cannot contain a colon")
+		}
+	}
+
+	if o := c.ONVIF; o != nil && !o.AllowNoPassword {
+		if _, _, ok := c.RTSP.Credentials(); !ok {
+			return fmt.Errorf("onvif: needs the [rtsp] username and password, which Frigate logs in with; set them, or set allow_no_password = true under [onvif]")
 		}
 	}
 
@@ -498,6 +654,21 @@ func (c *Config) Validate() error {
 		}
 		if cam.MotionTopic != "" && (c.Events == nil || c.Events.MQTT == "") {
 			return fmt.Errorf("camera %q: motion_topic needs an [events] section with mqtt", cam.Name)
+		}
+		if err := cam.validateLight(c.Events); err != nil {
+			return err
+		}
+		if err := cam.validateSound(c.Events); err != nil {
+			return err
+		}
+		if err := c.validateMarks(cam); err != nil {
+			return err
+		}
+		if cam.ReplyWait < 0 || cam.ReplyWait > 120 {
+			return fmt.Errorf("camera %q: reply_wait is %d; use 0 to 120 seconds", cam.Name, cam.ReplyWait)
+		}
+		if cam.ReplyWait != 0 && cam.ReplyOnPress == "" {
+			return fmt.Errorf("camera %q: reply_wait needs reply_on_press", cam.Name)
 		}
 		if r := cam.Rotate; r != nil && *r != 0 && *r != 90 && *r != 180 && *r != 270 {
 			return fmt.Errorf("camera %q: rotate is %d; use 0, 90, 180 or 270", cam.Name, *r)
@@ -588,4 +759,161 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (c *Config) validateMarks(cam Camera) error {
+	switch cam.MarkBy {
+	case "", "nvr", "camera":
+	default:
+		return fmt.Errorf("camera %q: mark_by is %q; use \"nvr\" or \"camera\"", cam.Name, cam.MarkBy)
+	}
+	for _, m := range cam.AlsoMark {
+		if m == cam.Name {
+			return fmt.Errorf("camera %q: also_mark names itself", cam.Name)
+		}
+		if !slices.ContainsFunc(c.Cameras, func(o Camera) bool { return o.Name == m }) {
+			return fmt.Errorf("camera %q: also_mark names %q, which is not a camera here", cam.Name, m)
+		}
+	}
+	return nil
+}
+
+// MarksByNVR reports whether cam's also_mark follows the recorder's
+// detections rather than its own: mark_by, else the recorder when one is
+// heard over MQTT.
+func (cam Camera) MarksByNVR(ev *EventsConfig) bool {
+	switch cam.MarkBy {
+	case "nvr":
+		return true
+	case "camera":
+		return false
+	}
+	return ev != nil && ev.MQTT != ""
+}
+
+// FrigateSound reports whether reostream plays cam's clip from Frigate.
+func (cam Camera) FrigateSound() bool {
+	return cam.SoundFollows != "" && cam.SoundControl != "camera"
+}
+
+func (cam Camera) validateSound(ev *EventsConfig) error {
+	switch cam.SoundControl {
+	case "", "camera":
+	case "frigate", "nvr":
+		if cam.SoundFollows == "" {
+			return fmt.Errorf("camera %q: sound_control = %q needs sound_follows, the recorder's camera", cam.Name, cam.SoundControl)
+		}
+	default:
+		return fmt.Errorf("camera %q: sound_control is %q; use \"nvr\" or \"camera\"", cam.Name, cam.SoundControl)
+	}
+	if cam.SoundControl == "camera" {
+		return nil
+	}
+	if cam.SoundFollows == "" {
+		if len(cam.SoundLabels) > 0 || len(cam.SoundZones) > 0 || cam.SoundCooldown != 0 || cam.SoundHours != "" {
+			return fmt.Errorf("camera %q: sound_labels, sound_zones, sound_cooldown and sound_hours need sound_follows", cam.Name)
+		}
+		return nil
+	}
+	if ev == nil || ev.MQTT == "" {
+		return fmt.Errorf("camera %q: sound_follows needs an [events] section with mqtt", cam.Name)
+	}
+	if cam.Sleeps() {
+		return fmt.Errorf("camera %q: sound_follows is for a wired camera", cam.Name)
+	}
+	if cam.SoundCooldown < 0 || cam.SoundCooldown > 86400 {
+		return fmt.Errorf("camera %q: sound_cooldown is %d; use 0 to 86400 seconds", cam.Name, cam.SoundCooldown)
+	}
+	if LightHoursDark(cam.SoundHours) {
+		if cam.Channel != 0 {
+			return fmt.Errorf("camera %q: sound_hours = \"dark\" needs the camera itself, not a recorder channel", cam.Name)
+		}
+	} else if cam.SoundHours != "" {
+		if _, _, err := ParseHours(cam.SoundHours); err != nil {
+			return fmt.Errorf("camera %q: sound_hours: %v", cam.Name, err)
+		}
+	}
+	return nil
+}
+
+// FrigateLights reports whether reostream drives cam's light from Frigate.
+func (cam Camera) FrigateLights() bool {
+	return cam.LightFollows != "" && cam.LightControl != "camera"
+}
+
+func (cam Camera) validateLight(ev *EventsConfig) error {
+	switch cam.LightControl {
+	case "", "camera":
+	case "frigate", "nvr":
+		if cam.LightFollows == "" {
+			return fmt.Errorf("camera %q: light_control = %q needs light_follows, the recorder's camera", cam.Name, cam.LightControl)
+		}
+	default:
+		return fmt.Errorf("camera %q: light_control is %q; use \"nvr\" or \"camera\"", cam.Name, cam.LightControl)
+	}
+	if cam.LightControl == "camera" {
+		// Kept for switching back, not run, so nothing it needs is
+		// required now; it is checked again when it is switched on.
+		return nil
+	}
+	if cam.LightFollows == "" {
+		if len(cam.LightLabels) > 0 || len(cam.LightZones) > 0 || cam.LightHold != 0 || cam.LightHours != "" {
+			return fmt.Errorf("camera %q: light_labels, light_zones, light_hold and light_hours need light_follows", cam.Name)
+		}
+		return nil
+	}
+	if ev == nil || ev.MQTT == "" {
+		return fmt.Errorf("camera %q: light_follows needs an [events] section with mqtt", cam.Name)
+	}
+	if cam.Sleeps() {
+		// Lighting it would wake it, and it would report nothing until it
+		// had, so it would miss the start of everything it should light.
+		return fmt.Errorf("camera %q: light_follows is for a wired camera", cam.Name)
+	}
+	if cam.LightHold < 0 || cam.LightHold > 3600 {
+		return fmt.Errorf("camera %q: light_hold is %d; use 0 to 3600 seconds", cam.Name, cam.LightHold)
+	}
+	if LightHoursDark(cam.LightHours) {
+		// The mode comes from the camera's own alarm session, which a
+		// channel behind a recorder does not have.
+		if cam.Channel != 0 {
+			return fmt.Errorf("camera %q: light_hours = \"dark\" needs the camera itself, not a recorder channel", cam.Name)
+		}
+	} else if cam.LightHours != "" {
+		if _, _, err := ParseHours(cam.LightHours); err != nil {
+			return fmt.Errorf("camera %q: light_hours: %v", cam.Name, err)
+		}
+	}
+	return nil
+}
+
+// LightHoursDark reports whether light_hours asks for the camera's own day
+// and night mode rather than a clock window.
+func LightHoursDark(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "dark") }
+
+// ParseHours reads "HH:MM-HH:MM" as minutes after midnight. From and to
+// may be the same only as a mistake, so that is refused.
+func ParseHours(s string) (from, to int, err error) {
+	a, b, ok := strings.Cut(strings.ReplaceAll(s, " ", ""), "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("%q is not HH:MM-HH:MM", s)
+	}
+	if from, err = parseClock(a); err != nil {
+		return 0, 0, err
+	}
+	if to, err = parseClock(b); err != nil {
+		return 0, 0, err
+	}
+	if from == to {
+		return 0, 0, fmt.Errorf("%q starts and ends at the same time; leave it out for any time", s)
+	}
+	return from, to, nil
+}
+
+func parseClock(s string) (int, error) {
+	var h, m int
+	if n, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil || n != 2 || len(s) < 4 || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, fmt.Errorf("%q is not a time of day, HH:MM", s)
+	}
+	return h*60 + m, nil
 }

@@ -86,7 +86,7 @@ func (s *Server) serveAddFound(w http.ResponseWriter, r *http.Request) {
 				out.Failed = append(out.Failed, addFoundFailure{Address: addr, Reason: err.Error()})
 				continue
 			}
-			if err := s.addOneFound(addr, name, user, pass, nil, uid, ""); err != nil {
+			if err := s.addOneFound(addr, name, user, pass, nil, uid, "", false); err != nil {
 				out.Failed = append(out.Failed, addFoundFailure{Address: addr, Reason: err.Error()})
 				continue
 			}
@@ -102,7 +102,7 @@ func (s *Server) serveAddFound(w http.ResponseWriter, r *http.Request) {
 			})
 			continue
 		}
-		if err := s.addOneFound(addr, name, user, pass, streams, "", channel); err != nil {
+		if err := s.addOneFound(addr, name, user, pass, streams, "", channel, r.FormValue("one_connection."+key) == "1"); err != nil {
 			out.Failed = append(out.Failed, addFoundFailure{Address: addr, Reason: err.Error()})
 			continue
 		}
@@ -114,8 +114,10 @@ func (s *Server) serveAddFound(w http.ResponseWriter, r *http.Request) {
 		// The scan only looks; the services are switched here, once the
 		// operator has chosen the camera, and only with the box ticked.
 		// A recorder's channel is left alone: the switch is the camera's.
-		if channel == "" && serviceSwitchAsked(r) && s.enableServices(r.Context(), addr, user, pass) {
-			added += " (turned on RTSP, ONVIF and the web page)"
+		if channel == "" && serviceSwitchAsked(r) {
+			if on := s.enableServices(r.Context(), addr, user, pass); on != "" {
+				added += " (turned on " + on + ")"
+			}
 		}
 		out.Added = append(out.Added, added)
 	}
@@ -131,7 +133,7 @@ func (s *Server) serveAddFound(w http.ResponseWriter, r *http.Request) {
 // therefore a sequence of individual writes rather than one atomic batch,
 // which is also what makes a single bad camera fail on its own instead of
 // discarding the rest of the selection.
-func (s *Server) addOneFound(addr, name, user, pass string, streams []string, uid, channel string) error {
+func (s *Server) addOneFound(addr, name, user, pass string, streams []string, uid, channel string, oneConn bool) error {
 	text, err := loadRawConfig(s.opts.ConfigPath)
 	if err != nil {
 		return err
@@ -153,6 +155,11 @@ func (s *Server) addOneFound(addr, name, user, pass string, streams []string, ui
 		"uid":      {uid},
 		"channel":  {channel},
 	}
+	// A camera the probe found allows one connection (#44) runs all its
+	// streams over it, as the add-one form does.
+	if oneConn {
+		form["one_connection"] = []string{"1"}
+	}
 	if err := applyCameraForm(cfg, form); err != nil {
 		return err
 	}
@@ -170,25 +177,41 @@ func (s *Server) addOneFound(addr, name, user, pass string, streams []string, ui
 	return nil
 }
 
-// enableServices turns on the services the add form's box names, on a
-// camera the operator has just added from the scan, and reports whether
-// any was off. A failure only means they stay as they were, so it is
-// logged, not reported as a failed add.
-func (s *Server) enableServices(ctx context.Context, addr, user, pass string) bool {
+// enableServices turns on what reostream needs on the camera at addr, if
+// the add form's box was left ticked, and says what that was ("" for
+// nothing). A failure only means they stay as they were, so it is logged,
+// not reported as a failed add.
+func (s *Server) enableServices(ctx context.Context, addr, user, pass string) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, err := baichuan.Dial(ctx, addr, baichuan.Options{Username: user, Password: pass})
 	if err != nil {
 		log.Printf("control: add %s: enable services: %v", addr, err)
-		return false
+		return ""
 	}
 	defer conn.Close()
-	changed, err := conn.EnableServices(ctx, baichuan.UsefulServices)
+	on, err := conn.TurnOnNeeded(ctx, secondLens(conn))
 	if err != nil {
 		log.Printf("control: add %s: enable services: %v", addr, err)
-		return false
+		return ""
 	}
-	return changed
+	return describeServices(on)
+}
+
+// describeServices names what TurnOnNeeded turned on, for the page: "the
+// web page (HTTPS) and RTSP", or "" for nothing.
+func describeServices(on baichuan.Services) string {
+	var parts []string
+	switch {
+	case on.HTTPS:
+		parts = append(parts, "the web page (HTTPS)")
+	case on.HTTP:
+		parts = append(parts, "the web page (HTTP)")
+	}
+	if on.RTSP {
+		parts = append(parts, "RTSP for the second lens")
+	}
+	return strings.Join(parts, " and ")
 }
 
 // checkBatteryLogin logs in to a battery camera over UDP, which wakes it

@@ -192,7 +192,7 @@ func (s *Server) serveSyncClock(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.setFlash(w, r, flashFor(cam.Name+": clock", result))
 	}
-	http.Redirect(w, r, "/cameras/"+cam.Name+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }
 
 var hhmm = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
@@ -206,7 +206,7 @@ func (s *Server) serveDailySync(w http.ResponseWriter, r *http.Request) {
 	at := strings.TrimSpace(r.FormValue("daily_sync"))
 	if at != "" && !hhmm.MatchString(at) {
 		s.setFlash(w, r, Flash{Outcome: "refused", Message: "daily sync wants a time like 03:00"})
-		http.Redirect(w, r, "/cameras/"+cam.Name+"/time", http.StatusSeeOther)
+		http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 		return
 	}
 	section := "[clock]\n"
@@ -225,7 +225,7 @@ func (s *Server) serveDailySync(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.setFlash(w, r, Flash{Outcome: "confirmed", Message: "Every camera's clock is synced daily at " + at})
 	}
-	http.Redirect(w, r, "/cameras/"+cam.Name+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }
 
 // dailySync remembers the last daily run, for the page.
@@ -358,7 +358,7 @@ func (s *Server) serveHourFormat(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.setFlash(w, r, flashFor(cam.Name+": clock format", result))
 	}
-	http.Redirect(w, r, "/cameras/"+cam.Name+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }
 
 // serveDateFormat is the date format choice, this camera or all of them.
@@ -387,5 +387,5 @@ func (s *Server) serveDateFormat(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.setFlash(w, r, flashFor(cam.Name+": date format", result))
 	}
-	http.Redirect(w, r, "/cameras/"+cam.Name+"/time", http.StatusSeeOther)
+	http.Redirect(w, r, timeBack(r, cam), http.StatusSeeOther)
 }

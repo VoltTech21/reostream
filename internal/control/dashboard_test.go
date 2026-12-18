@@ -90,10 +90,10 @@ func TestDashboardIsOneCardPerCamera(t *testing.T) {
 	if !strings.Contains(page, "192.0.2.29") {
 		t.Errorf("the card does not show the camera's address\n%s", page)
 	}
-	// The stream URLs are the camera's Live tab Copy URL list, built from
-	// the host the page was reached on, not the config's wildcard listen
-	// address: a URL built from 0.0.0.0 works from nowhere.
-	page = getBody(t, ts, "/cameras/lounge")
+	// The stream URLs are the camera's Stream addresses (its Encoding
+	// page), built from the host the page was reached on, not the config's
+	// wildcard listen address: a URL built from 0.0.0.0 works from nowhere.
+	page = getBody(t, ts, "/cameras/lounge/settings/streams")
 	host := hostOf(t, ts.URL)
 	for _, want := range []string{
 		"http://" + host + ":8560/lounge.ts",
@@ -101,7 +101,7 @@ func TestDashboardIsOneCardPerCamera(t *testing.T) {
 		"http://" + host + ":8560/lounge_extern.ts",
 	} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the Copy URL list does not offer %q\n%s", want, page)
+			t.Errorf("Stream addresses do not offer %q\n%s", want, page)
 		}
 	}
 }

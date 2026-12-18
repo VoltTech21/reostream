@@ -121,11 +121,11 @@ func managerKey(cfg *config.Config) string {
 	return string(b)
 }
 
-// reportsMotion is a camera whose motion reaches the alert relay: one on its
-// own connection, which has an alert connection, or one with a
-// motion_topic. A camera behind an NVR or Home Hub has no alert connection.
+// reportsMotion is a camera whose motion reaches the alert relay: a wired
+// camera, heard on its own alert connection or on its NVR's, or one with a
+// motion_topic. A battery camera behind a hub is never held open for it.
 func reportsMotion(c config.Camera) bool {
-	return c.Channel == 0 || c.MotionTopic != ""
+	return !c.Sleeps() || c.MotionTopic != ""
 }
 
 // liveStreams are the streams a camera's live view may send, in order: its

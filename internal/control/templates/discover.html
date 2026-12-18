@@ -2,10 +2,9 @@
 {{if .Err}}
 <p class="outcome-refused">{{.Err}}</p>
 {{else}}
-<p class="hint">Scanned {{.Scanned}} addresses on {{.Range}}, including battery cameras.{{if .Configured}} {{.Configured}} answered but are already added, so they were left alone.{{end}}{{if .NotReolink}} {{.NotReolink}} other {{if eq .NotReolink 1}}device has{{else}}devices have{{end}} the port open but {{if eq .NotReolink 1}}is not a Reolink{{else}}are not Reolinks{{end}}, so {{if eq .NotReolink 1}}it was{{else}}they were{{end}} left out.{{end}}</p>
+<p class="hint">Scanned {{.Scanned}} addresses on {{.Range}}, battery cameras included.{{if .Configured}} {{.Configured}} already added.{{end}}{{if .NotReolink}} {{.NotReolink}} not Reolink, skipped.{{end}}</p>
 {{if not .Found}}
-<p class="hint">Nothing else answered. A camera has to be powered on and on one of these
-networks to be found; if you know its address, add it by address below.</p>
+<p class="hint">Nothing else answered. Check the camera is on, or add it by address below.</p>
 {{else}}
 
 {{/* The found cameras, added together in one request without leaving the
@@ -18,7 +17,7 @@ networks to be found; if you know its address, add it by address below.</p>
 {{template "found-camera-card" .}}
 {{end}}
 <input type="hidden" name="services" value="0">
-<label class="check"><input type="checkbox" name="services" value="1" checked> Turn on RTSP, ONVIF and the web page on these cameras if they are off (needed for a second lens and some settings)</label>
+<label class="check"><input type="checkbox" name="services" value="1" checked> Turn on the web page (for lights, siren, clock and other settings) and, on a camera with a second lens, RTSP (for that lens), if they are off</label>
 <button type="submit" id="add-found-button">Add the selected cameras</button>
 </form>
 {{end}}
@@ -41,10 +40,15 @@ networks to be found; if you know its address, add it by address below.</p>
 <span class="tag">{{.Report.Model}}</span>
 </div>
 {{if .Report.RecorderCams}}
-<p class="hint">An NVR or Home Hub. Its cameras are added through it, with its login, so none of them needs its own password.</p>
+<p class="hint">An NVR or Home Hub. Its cameras are added through it, with its login, so none of them needs its own password, and each keeps a free connection for the Reolink app.</p>
 {{$addr := .Address}}
 {{range .Report.RecorderCams}}
 {{$key := printf "%s#%d" $addr .Channel}}
+{{if .Added}}
+<div class="found-channel found-added">
+<span>Channel {{.Channel}}{{with .Name}}: {{.}}{{end}} <span class="hint">(already added)</span></span>
+</div>
+{{else}}
 <div class="found-channel">
 <label class="found-pick">
 <input type="checkbox" name="add" value="{{$key}}"{{if .Online}} checked{{end}}>
@@ -60,6 +64,7 @@ networks to be found; if you know its address, add it by address below.</p>
 <label><input type="checkbox" name="streams.{{$key}}" value="extern"> extern</label>
 </span>
 </div>
+{{end}}
 {{end}}
 {{else}}
 <p class="hint">An NVR or Home Hub with no cameras on it yet.</p>
@@ -91,11 +96,14 @@ networks to be found; if you know its address, add it by address below.</p>
 <div class="card found-camera" data-address="{{.Address}}">
 <div class="camcard-head">
 <label class="found-pick">
-<input type="checkbox" name="add" value="{{.Address}}"{{if and (not .Report.Err) .Report.Streams}} checked{{end}}>
+<input type="checkbox" name="add" value="{{.Address}}"{{if and (not .Report.Err) .Report.Streams (not .OnRecorder)}} checked{{end}}>
 <strong>{{.Address}}</strong>
 </label>
 {{if .Report.Err}}<span class="pill state-down">needs a password</span>{{else}}<span class="tag">{{.Report.Model}}</span>{{end}}
 </div>
+{{with .OnRecorder}}
+<p class="hint">Also on the NVR at {{.}} (channel {{$.OnChannel}}), ticked there. Through the NVR, the Reolink app can still open this camera directly. Tick it here instead to add it without the NVR.</p>
+{{end}}
 
 {{if .Report.Err}}
 {{/* The scan already found this on the port, so it is a real camera; it
@@ -125,7 +133,7 @@ Enter this camera's login:</p>
 <div class="table-wrap">
 <table>
 <tr><th>Use</th><th>Stream</th><th>Codec</th><th>Resolution</th></tr>
-{{$addr := .Address}}
+{{$addr := .Address}}{{if .Report.OneConnection}}<input type="hidden" name="one_connection.{{$addr}}" value="1">{{end}}
 {{range .Report.Streams}}
 <tr>
 {{if or .Absent .Undetermined}}
@@ -152,13 +160,10 @@ Enter this camera's login:</p>
 </div>
 {{end}}
 {{if gt .Report.Channels 1}}
-<p class="hint">This is a {{.Report.Channels}}-lens camera. reostream serves the second lens too, as the
-<code>zoom</code> and <code>zoom_sub</code> streams (listed above). Untick <code>zoom</code> if another app
-needs this camera's main stream: the camera serves its main streams to two viewers at most, and
-<code>main</code> and <code>zoom</code> are one each.</p>
+<p class="hint">Second lens: <code>zoom</code> and <code>zoom_sub</code>. The camera serves two main streams at most, so untick <code>zoom</code> if another app needs <code>main</code>.</p>
 {{end}}
-{{if .Report.ServicesEnabled}}
-<p class="outcome-accepted">Turned on RTSP, ONVIF and the web page on this camera, so your recorder (and any second lens) can reach it.</p>
+{{if .Report.ServicesOn}}
+<p class="outcome-accepted">Turned on {{.Report.ServicesOn}} on this camera, which reostream needs.</p>
 {{end}}
 {{end}}
 </div>

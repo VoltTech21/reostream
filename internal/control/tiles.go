@@ -94,6 +94,11 @@ type tile struct {
 	StillNote string
 	// Level is the battery percentage, -1 before the first reading.
 	Level int
+	// Fresh is URL's last keyframe as a one-frame stream (".still.ts"),
+	// for a tile that only shows stills: it answers at once, where opening
+	// the stream itself waits up to a whole keyframe interval for a frame
+	// to draw (about 3 s on the fisheye's sub, 1 s on the pano's).
+	Fresh string
 }
 
 // streamPrefix is where control.go mounts the streaming handler on this
@@ -127,7 +132,7 @@ func (s *Server) tiles() []tile {
 		if s.onDemand(cam) && always[cam] {
 			// Streaming around the clock already: a viewer costs the
 			// camera nothing, so the tile plays live like a wired one's.
-			out = append(out, tile{Camera: cam, Playable: true, URL: streamPrefix + "/" + cam + "_sub.ts"})
+			out = append(out, tile{Camera: cam, Playable: true, URL: streamPrefix + "/" + cam + "_sub.ts", Fresh: streamPrefix + "/" + cam + "_sub.still.ts"})
 			continue
 		}
 		if s.onDemand(cam) {
@@ -143,6 +148,9 @@ func (s *Server) tiles() []tile {
 			Camera:   cam,
 			URL:      tileURL(s.opts.StreamBase, path),
 			Playable: ok,
+		}
+		if ok {
+			t.Fresh = tileURL(s.opts.StreamBase, strings.TrimSuffix(path, ".ts")+".still.ts")
 		}
 		// Only when it is a step up: if the tile is already playing the
 		// balanced stream because there is no sub, pressing it has nothing

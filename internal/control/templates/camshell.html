@@ -29,7 +29,7 @@
 <label class="field"><span class="label">Name</span><input type="text" name="display" value="{{.Name}}" required></label>
 {{with .DeviceName}}<button type="button" class="quiet rename-take" data-name="{{.}}">Use the camera's name: {{.}}</button>{{end}}
 <label class="check"><input type="checkbox" name="oncamera" value="1"> Also set this name on the camera (the Reolink app and the name on the picture)</label>
-<p class="hint">reostream's own name is used in the stream URLs, so it is kept to lower case, digits and _: "Front Door" becomes front_door. If that changes, update Frigate with the new URLs.</p>
+<p class="hint">Stream URLs use it as lower case, digits and _: "Front Door" becomes front_door. Update Frigate if it changes.</p>
 <button type="submit">Save name</button>
 </form>
 </details>

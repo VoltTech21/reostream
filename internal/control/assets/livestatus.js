@@ -54,10 +54,30 @@
   function tick() {
     if (document.hidden) return;
     fetch(pageBase + '/status/live', {credentials: 'same-origin'})
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        if (r.status === 401 && r.headers.get('X-Signed-Out')) signedOut();
+        return r.ok ? r.json() : null;
+      })
       .then(function (cams) { if (cams) apply(cams); })
       .catch(function () {});
   }
+  // Signed out while the page was open (the session ended, or another tab
+  // signed out): every control on it would now be refused, so say so over
+  // the page instead of letting it look usable.
+  function signedOut() {
+    if (document.getElementById('signed-out')) return;
+    var bar = document.createElement('div');
+    bar.id = 'signed-out';
+    bar.className = 'signed-out';
+    bar.setAttribute('role', 'alert');
+    bar.innerHTML = '<span>Signed out. Changes on this page will not be saved.</span> <a></a>';
+    var a = bar.querySelector('a');
+    a.textContent = 'Sign in again';
+    a.href = pageBase + '/login';
+    document.body.appendChild(bar);
+    document.body.classList.add('is-signed-out');
+  }
+  window.reostreamSignedOut = signedOut;
   setInterval(tick, 5000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
 })();

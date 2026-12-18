@@ -2,6 +2,8 @@ package control
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"log"
 	"net/http/httptest"
 	"net/url"
@@ -17,10 +19,10 @@ import (
 	"github.com/VoltTech21/reostream/internal/server"
 )
 
-func shortTalkTail(t *testing.T) {
-	old := talkTail
-	talkTail = 50 * time.Millisecond
-	t.Cleanup(func() { talkTail = old })
+func shortTalkMax(t *testing.T, d time.Duration) {
+	old := talkMax
+	talkMax = d
+	t.Cleanup(func() { talkMax = old })
 }
 
 // waitForFile waits for path to hold want, or to be gone when want is nil.
@@ -42,11 +44,10 @@ func waitForFile(t *testing.T, path string, want []byte) {
 	}
 }
 
-// #55: talking saves the camera's sub stream from the first keyframe after
-// the talker starts to talkTail after they last spoke, header first,
-// exactly as a viewer gets it.
+// #55: a talk session saves the camera's sub stream from the first
+// keyframe after it opens until it ends, header first, exactly as a viewer
+// gets it.
 func TestTalkingSavesTheSubStream(t *testing.T) {
-	shortTalkTail(t)
 	sub, main := hub.New(64), hub.New(64)
 	sub.SetHeader([]byte("HDR|"))
 	path := writeTestConfig(t, "one")
@@ -60,7 +61,8 @@ func TestTalkingSavesTheSubStream(t *testing.T) {
 	sub.Publish([]byte("before-key|")) // a subscriber starts at a keyframe
 	sub.PublishKey([]byte("a|"), true)
 	main.PublishKey([]byte("MAIN|"), true)
-	sub.Publish([]byte("b|")) // the answer, inside the tail
+	sub.Publish([]byte("b|")) // the answer
+	rec.Stop()
 	<-rec.done
 	sub.Publish([]byte("late|"))
 
@@ -71,10 +73,12 @@ func TestTalkingSavesTheSubStream(t *testing.T) {
 	waitForFile(t, filepath.Join(talkDir(path, "one"), clips[0].Rel), []byte("HDR|a|b|"))
 }
 
-// Talking again before the tail runs out keeps the same recording going:
-// a back-and-forth is one clip, and it ends talkTail after the last word.
-func TestTalkingAgainInsideTheTailIsOneConversation(t *testing.T) {
-	shortTalkTail(t)
+// The recording runs for the whole session, however long it is quiet, and
+// is listed only once the session ends (End, or leaving the page): one
+// opened while still being written played as however much had been saved,
+// then showed its full length after a refresh, and seeking back in it went
+// silent (#55).
+func TestATalkRecordingRunsUntilTheSessionEnds(t *testing.T) {
 	sub := hub.New(64)
 	sub.SetHeader([]byte("HDR|"))
 	path := writeTestConfig(t, "one")
@@ -83,35 +87,123 @@ func TestTalkingAgainInsideTheTailIsOneConversation(t *testing.T) {
 
 	rec := s.startTalkRecording(Camera{Name: "one"})
 	sub.PublishKey([]byte("a|"), true)
-	// Three tails' worth of talking, a word every fifth of a tail.
-	for range 15 {
-		time.Sleep(talkTail / 5)
-		if rec.Over() {
-			t.Fatal("the recording ended while the talker was still talking")
-		}
-		rec.Heard()
+	time.Sleep(300 * time.Millisecond)
+	if rec.Over() {
+		t.Fatal("the recording ended before the session did")
 	}
 	sub.Publish([]byte("b|"))
-	<-rec.done
-	if !rec.Over() {
-		t.Fatal("Over is false after the recording ended")
+	if clips := talkClips(path, "one"); len(clips) != 0 {
+		t.Fatalf("a recording in progress is listed: %v", clips)
 	}
+	rec.Stop()
+	<-rec.done
 	clips := talkClips(path, "one")
 	if len(clips) != 1 {
-		t.Fatalf("got %d talk clips, want 1", len(clips))
+		t.Fatalf("got %d talk clips after the session ended, want 1", len(clips))
 	}
 	waitForFile(t, filepath.Join(talkDir(path, "one"), clips[0].Rel), []byte("HDR|a|b|"))
 }
 
-// A stream that sends nothing during the conversation leaves no clip.
-func TestATalkWithNoPictureSavesNothing(t *testing.T) {
-	shortTalkTail(t)
+// A session left open does not record forever: talkMax ends it.
+func TestATalkRecordingEndsAtTheLimit(t *testing.T) {
+	shortTalkMax(t, 100*time.Millisecond)
 	sub := hub.New(64)
 	sub.SetHeader([]byte("HDR|"))
 	path := writeTestConfig(t, "one")
 	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path,
 		Hubs: server.StaticHubs(map[string]*hub.Hub{"one/sub": sub})})
 	rec := s.startTalkRecording(Camera{Name: "one"})
+	sub.PublishKey([]byte("a|"), true)
+	select {
+	case <-rec.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the recording ran past talkMax")
+	}
+	if clips := talkClips(path, "one"); len(clips) != 1 {
+		t.Fatalf("got %d talk clips, want 1", len(clips))
+	}
+}
+
+// The camera page's indicator (talk.js) reads the recording in progress:
+// how long it has run. The Recordings page says one is being saved until it
+// is listed. End on the page ends the session, and the recording with it.
+func TestTalkRecordingState(t *testing.T) {
+	sub := hub.New(64)
+	sub.SetHeader([]byte("HDR|"))
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path,
+		Hubs: server.StaticHubs(map[string]*hub.Hub{"one/sub": sub})})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	get := func() map[string]any {
+		resp, err := ts.Client().Get(ts.URL + "/cameras/one/talk/recording")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var st map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if st := get(); st["on"] != false {
+		t.Fatalf("recording before any talk: %v", st)
+	}
+
+	rec := s.startTalkRecording(Camera{Name: "one"})
+	sub.PublishKey([]byte("a|"), true)
+	st := get()
+	if st["on"] != true {
+		t.Fatalf("while talking: %v", st)
+	}
+	if _, ok := st["left"]; ok {
+		t.Errorf("the state still counts down a tail: %v", st)
+	}
+	resp, err := ts.Client().Get(ts.URL + "/cameras/one/recordings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(page), "Talk recording since") {
+		t.Error("the Recordings page does not say a talk recording is being saved")
+	}
+
+	rec.Stop()
+	<-rec.done
+	if st := get(); st["on"] != false {
+		t.Fatalf("still recording after the session ended: %v", st)
+	}
+}
+
+// A recording cut off by a restart is left as .part; it is listed the next
+// time Recordings is opened instead of hidden for good.
+func TestAnUnfinishedTalkRecordingIsRecovered(t *testing.T) {
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path})
+	dir := talkDir(path, "one")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "one_talk_20261130163100.ts.part"), []byte("TS"), 0o644)
+	if clips := talkClips(path, "one"); len(clips) != 0 {
+		t.Fatalf("a .part file is listed before recovery: %v", clips)
+	}
+	s.recoverTalkParts("one")
+	clips := talkClips(path, "one")
+	if len(clips) != 1 || clips[0].Rel != "one_talk_20261130163100.ts" {
+		t.Fatalf("after recovery: %v", clips)
+	}
+}
+
+// A stream that sends nothing during the conversation leaves no clip.
+func TestATalkWithNoPictureSavesNothing(t *testing.T) {
+	sub := hub.New(64)
+	sub.SetHeader([]byte("HDR|"))
+	path := writeTestConfig(t, "one")
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: path,
+		Hubs: server.StaticHubs(map[string]*hub.Hub{"one/sub": sub})})
+	rec := s.startTalkRecording(Camera{Name: "one"})
+	rec.Stop()
 	<-rec.done
 	if clips := talkClips(path, "one"); len(clips) != 0 {
 		t.Fatalf("an empty talk left %v", clips)

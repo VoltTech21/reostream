@@ -72,9 +72,10 @@ func haKind(kind string) (haEntity, bool) {
 // connection, which names motion and the three object types its AI reports
 // most. A battery camera cannot be held open, so the relay has only its
 // motion, from its waking and its uploads, and its battery level from the
-// UDP search. A camera behind an NVR or Home Hub has no alert connection at
-// all, and so nothing, unless another tool reports its motion on a
-// motion_topic.
+// UDP search. A wired camera behind an NVR or Home Hub is heard on the
+// recorder's one alert connection, so it reports the same as one on its own.
+// A camera with no streams has no alert connection at all, and so nothing,
+// unless another tool reports its motion on a motion_topic.
 //
 // A face, an "other" object and a doorbell press are not here: see
 // haLearned.
@@ -99,7 +100,7 @@ func haEntities(c config.Camera) []haEntity {
 		// Behind a hub: its motion comes from motion_topic, and its
 		// alarms are not read, which would hold the hub's session for it.
 		out = append(out, motion)
-	case c.Channel == 0 && len(c.Streams) > 0:
+	case len(c.Streams) > 0:
 		out = append(out, motion)
 		out = append(out, objects...)
 	case c.MotionTopic != "":

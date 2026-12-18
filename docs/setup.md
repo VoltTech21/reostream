@@ -76,6 +76,15 @@ creates. Read the comment on `KillSignal` and `TimeoutStopSec` before changing e
 the daemon is killed before it sends its stream-stop messages, the cameras refuse new
 connections for several minutes.
 
+### Test builds
+
+`ghcr.io/volttech21/reostream:edge` is the next version before it is released: fixes
+waiting for the next release, for anyone who wants one early and can report back. It is
+tested like a release, but has not been out in the wild. Use `edge` in place of `latest`
+in any of the commands above. Each test build is also tagged `edge-<commit>`, the version
+the control page and logs show, so you can stay on one. Go back to `latest` any time; the
+config is the same. The What's new note is off on test builds.
+
 ## Networking
 
 Host networking (`--network host`, or `network_mode: host` in compose) is the default in
@@ -172,6 +181,14 @@ docker rm -f reostream && docker volume rm reostream-data
 
 then run it again and claim with the new token.
 
+### A password from the environment
+
+When the `[control]` `password` is `$NAME`, reostream reads it from that environment
+variable. To change it, set the variable where reostream is started and restart it (for a
+container, recreate it with the new value). Or change it under Settings > Password and tick
+**Stop reading** the variable: the new password goes into `config.toml` and the variable is no
+longer read, so remove it from the deploy, where it would still look like the password.
+
 ## Config file
 
 Cameras can be added from the page or by editing `/data/config.toml`. When editing by
@@ -256,7 +273,19 @@ channel = 1
 streams = ["main", "sub"]
 ```
 
-Channels are added by hand in the config for now; the Setup page does not ask for one.
+The Setup page's search does this for you: it finds the NVR or Home Hub, lists the cameras
+on it by channel, and adds the ones you tick under the recorder's login. The blocks above
+are the same thing written by hand. Searching again later lists the NVR's channels with
+the ones already added marked, so a camera paired to it afterwards can be added the same
+way.
+
+A camera the search also finds on its own address is offered there unticked, with a
+note naming its channel on the NVR, so each camera is added once. Through the NVR is the
+better default: a camera serves two main stream connections, the NVR holds one, and
+reostream going through the NVR leaves the other for the Reolink app. Added on its own
+address, reostream takes that second one, and the app opening the camera directly in
+Clear is refused. To switch a camera later, search again, tick the other way, and remove
+the old one.
 Every stream works through the recorder (main, sub, extern, and a dual-lens camera's zoom).
 For `zoom_sub`, reostream asks the recorder for the second lens's Fluent stream, as the
 Reolink app does on an RLN36. A recorder that sends nothing for it within 30 seconds is
@@ -286,8 +315,7 @@ Other things that log in to the recorder, each with a connection of its own:
 - the camera's settings page, for each read or save, closed when it is done;
 - two-way audio, for as long as someone is talking;
 - the Setup page's probe, for a few seconds per stream it checks;
-- alerts, one held connection per camera on channel 0 (cameras on other channels of a
-  recorder are not watched for alerts yet).
+- alerts, one held connection for all of the recorder's cameras.
 
 Leave room for those, and for the Reolink app, under the recorder's limit.
 
@@ -333,7 +361,7 @@ open unless you give them a login (see [A login for the streams](#a-login-for-th
 so you can also firewall them separately.
 
 It shows each stream's state, plays it live, edits the config, tails the log, and has a
-page per camera with Live, Recordings and Settings tabs. Settings > Connect to NVR writes
+page per camera with Live, Recordings and Settings tabs. Settings > Integrations > Recorders writes
 the stream URLs for Frigate, go2rtc, Blue Iris or Home Assistant, and can merge them into
 a Frigate config you paste in, keeping its comments. Writes are labeled by how
 sure we are they work (proven, unverified, known inert, unsafe), and a 200 from the
@@ -344,12 +372,19 @@ camera is shown as "accepted", not "confirmed", unless it was read back. See
 
 ### What adding a camera changes on it
 
-When you add a camera by its address, reostream turns on the camera's RTSP, ONVIF and web
-page (HTTP) if they are off: a second lens (the TrackMix zoom) falls back to the camera's
-own RTSP, and some settings (auto tracking, the floodlight, auto return) only exist over
-its web API. It never turns anything off. If you would rather it left the camera alone,
-untick "Turn on RTSP, ONVIF and the web page on the camera" on the add form; you can turn
-them on later under the camera's Settings > Network.
+When you add a camera by its address, reostream turns on only what it needs itself, and
+only if it is off:
+
+- The camera's web page (HTTPS, or HTTP on a camera without HTTPS), unless one of them is
+  already on. Some settings (lights, the siren, the clock, auto tracking, auto return) only
+  exist over its web API.
+- RTSP, on a camera with a second lens (the TrackMix zoom), which falls back to the
+  camera's own RTSP for that lens.
+
+It never turns anything off, and it leaves ONVIF, RTMP and everything else as they are. If
+you would rather it left the camera alone, untick the box on the add form; a setting that
+needs the web page then says so, with a button to turn it on, and you can change any of
+them under the camera's Settings > Network services.
 
 ### Behind a reverse proxy
 
@@ -435,7 +470,7 @@ password = "$REOSTREAM_STREAM_PASSWORD"
 Restart after changing it. Set both or neither; `$NAME` is read from the environment like
 the other passwords. Recorders then need it in the URL:
 `rtsp://frigate:password@host:8561/driveway` or `http://frigate:password@host:8560/driveway.ts`.
-Settings > Connect to NVR and each camera's Copy URL list put it in for you, and the
+Settings > Integrations > Recorders and each camera's Stream addresses (on its Encoding page) put it in for you, and the
 Frigate config updater writes it into the config you paste. A password of letters and
 digits saves escaping it in URLs.
 
@@ -487,10 +522,11 @@ that copy instead of the stream's sound, silenced from where the speaker starts 
 echo has died away in the room (a few tens of milliseconds outdoors, a few hundred in an
 echoey room). The talker never hears themselves, and the person at the camera is heard
 between their sentences. A camera that sends no such copy gets the stream's sound muted
-over the echo instead. reostream's own camera page does the same: while its Talk button is
-in use, the page plays the camera's microphone with the echo cut out in place of the
-stream's sound, and keeps the camera's talk session open until the page is left, so a
-second press starts at once.
+over the echo instead. reostream's own camera page does the same. Its Talk button opens a talk
+session and shows Push to talk and End: while the session is open the page plays the
+camera's microphone with the echo cut out in place of the stream's sound, Push to talk
+sends your voice while it is held, and End, leaving the page or switching away from it
+closes the session. A session closes by itself after 10 minutes.
 
 The streams Frigate records keep both sides, as the camera's own recordings do. Frigate's
 live view gets the echo kept out only through the `_opus` line (see Sound for browsers);
@@ -503,7 +539,7 @@ pauses its stream's sound for under a second when a talk session opens and when 
 closes; the copy played during talk does not, and the Home app keeps the pauses out of a
 conversation by holding its talk session open until 20 s after the last word.
 
-Talk gain turns speech up or down before it reaches the speaker, for the page's hold to
+Talk gain turns speech up or down before it reaches the speaker, for the page's Push to
 talk and the back channel alike: -12 to +12 dB in steps of 3, set on the camera's Settings >
 Audio page or as `talk_gain_db` in its block. A limiter holds peaks at -1 dBFS whatever it
 is set to. If talk sounds distorted, turn it down: a tester found full scale overdrove an
@@ -517,10 +553,9 @@ talk_gain_db = -12
 ```
 
 Save talk to Recordings, on the same Audio page or `record_talk = true` in the block, keeps
-a copy of each conversation held from the page's Talk button. From the first press until 30
-seconds after the last word, reostream saves the camera's sub stream, picture and sound, and
-it shows in the camera's Recordings as a Talk clip. Pressing again inside those 30 seconds
-keeps the same clip going, so a back-and-forth is one clip, up to 10 minutes. The camera's own microphone hears its speaker, so
+a copy of each talk session from the page. From Talk until End, reostream saves the
+camera's sub stream, picture and sound, so a back-and-forth is one clip, up to 10 minutes,
+and it shows in the camera's Recordings as a Talk clip as soon as the session ends. The camera's own microphone hears its speaker, so
 both sides are in it (checked on two cameras with speakers; a camera that cancels its own
 speaker would keep only the far side). Recording starts at the stream's
 next keyframe, so the first second or two can be missed. Clips are kept in the data folder
@@ -571,7 +606,7 @@ keep_days = 14
 ## Alerts
 
 The cameras' own detections (motion, person, vehicle, animal) are relayed as they happen.
-Set it up under Settings > Events, or in the config:
+Set it up under Settings > Integrations > Home Assistant, or in the config:
 
 ```toml
 [events]
@@ -589,13 +624,15 @@ clips it uploads; see Battery cameras below.
 ### Home Assistant devices
 
 With `ha_discovery = true` under `[events]` (or **Add the cameras to Home Assistant** under
-Settings > Events), each camera appears in Home Assistant as a device by itself, through
+Settings > Integrations > Home Assistant), each camera appears in Home Assistant as a device by itself, through
 MQTT discovery, on the broker Home Assistant uses:
 
 - a wired camera: Motion, Person, Vehicle and Animal binary sensors, and Face, Other object
   and Visitor (a doorbell press) from the first time the camera reports one;
 - a battery camera: Motion, and its Battery level as a diagnostic sensor;
-- a camera behind an NVR or Home Hub: Motion, only when it has a `motion_topic`.
+- a wired camera behind an NVR or Home Hub: the same as one on its own, heard on the
+  recorder's one alert connection;
+- a battery camera behind a Home Hub: Motion, only when it has a `motion_topic`.
 
 The configs are retained under `homeassistant/`, and every entity is available while
 reostream's MQTT connection is up (`<prefix>/status`, online or offline, with a last will).
@@ -609,10 +646,224 @@ GitHub's latest release four times a day, the only call reostream makes to the i
 `update_check = false` under `[events]` (or unticking **Show new reostream versions in Home
 Assistant**) stops that; the entity then shows only the installed version.
 
+### Your NVR (`nvr`)
+
+The floodlight, sound and mark rules below can follow your NVR's detections instead of
+the camera's own. Pick the NVR under Settings > Integrations > **NVR**; it is heard over
+the MQTT broker set on the Home Assistant tab.
+
+- **Frigate** (the default) is heard on its own topics, with each object's label and zone,
+  and the rule forms list its cameras, labels and zones.
+- **Blue Iris**, **Home Assistant** or **Other** are heard on one topic with `{camera}` in
+  it, by default `BlueIris/{camera}/alert` for Blue Iris and `nvr/{camera}/alert` for the
+  rest. The payload is ON or OFF, a label (`person`), labels with scores as Blue Iris's
+  `&MEMO` gives them (`person:87%,car:61%`), or JSON with `"on"` and `"label"`. An alert
+  that names nothing counts as "any alert". In Blue Iris: camera settings, Alerts, On
+  alert, an MQTT action with topic `BlueIris/&CAM/alert` and payload `&MEMO`, and On reset
+  the same topic with `OFF`. An NVR that never sends OFF for a camera has each alert count
+  for a minute.
+
+```toml
+[events]
+mqtt = "192.168.1.10:1883"
+nvr = "blueiris"
+# nvr_topic = "BlueIris/{camera}/alert"   # the default for Blue Iris
+```
+
+Zones are Frigate's alone; a rule on another NVR is anywhere in the picture.
+
+### Also mark other cameras (`also_mark`)
+
+When one camera detects something, mark others for as long as it lasts: each marked camera
+gets `<prefix>/<camera>/marked` ON over MQTT (OFF when it ends), an event with
+`"kind": "marked"` and `"from"` on `<prefix>/<camera>/event` and the webhooks, and, with the
+Frigate address set, a Frigate event on it labelled "from <camera>" with its recording.
+Nothing is written to any camera. Set it in the table on the NVR tab, or:
+
+```toml
+[[camera]]
+name = "driveway"
+# ...
+also_mark = ["backyard", "side_gate"]
+# mark_by = "nvr"     # whose detections mark: "nvr" (the default with MQTT set) or "camera"
+```
+
+By the camera, plain motion does not mark; people, vehicles, animals and the rest do. A
+camera that is being marked, or was in the last 10 seconds, does not pass it on, so two
+cameras can mark each other without the marks going round for ever.
+
+### A floodlight lit by your NVR (`light_follows`)
+
+A camera's own detection lights its floodlight for whatever it thinks it saw, which on a
+parking lot can be every car on the road. With `light_follows`, Frigate decides instead:
+reostream listens to Frigate's events on the same broker and lights the camera's light
+while a matching object is in view, then puts it out a while after the last one leaves.
+
+```toml
+[[camera]]
+name = "pano"
+# ...
+light_follows = "yard"         # the NVR's camera whose detections light it
+light_zones = ["driveway", "porch"]  # only in these Frigate zones; leave out for anywhere
+# light_labels = ["person"]            # the default
+# light_hold = 60                      # seconds after the last one leaves; the default
+light_hours = "dark"                   # or "17:00-07:00"; leave out for any time
+```
+
+It needs `mqtt` under `[events]`, and Frigate publishing to that broker. If Frigate's
+`topic_prefix` is not `frigate`, set `frigate_prefix` under `[events]` to match.
+
+The camera's page has a switch for this under Lights, **Floodlight controlled by**: camera
+or NVR, with the NVR's camera, what it sees, zones (Frigate), hold and hours. Picking one
+saves nothing until **Save**. It writes these lines and sets
+the camera's own trigger together: off for Frigate, on motion for the camera, so the two
+never both drive it. Handing it back to the camera keeps the lines with
+`light_control = "camera"`, ready to switch back. Editing the file by hand instead, set the
+camera's own light to off on its page, or both will drive it. An object Frigate
+calls stationary (a parked car) does not keep the light on, and reostream only puts out a
+light it lit, so one switched on from the page or Home Assistant stays on.
+
+`light_hours = "dark"` lights it only while the camera's own light sensor has it in night
+mode, the moment it switches to black and white and its infrared comes on, the way the
+camera's own trigger works. The camera says so on the connection reostream already holds
+for its alerts, and the log shows each switch ("pano: the camera says night"). Leave the
+camera's day and night setting on Auto. Once lit, the light stays on until the person has
+gone, even if the camera calls its lit picture day.
+
+A time window such as `"17:00-07:00"` is on reostream's own clock. In Docker that is UTC
+unless the container has `TZ` set, for example `-e TZ=America/Chicago`.
+
+### A sound played on your NVR's detections (`sound_follows`)
+
+A camera with a speaker can play a clip of your own when Frigate sees someone, instead of
+its siren on its own detection. reostream plays the clip over two-way talk, so it is not held
+to the siren's 10 seconds or to the one sound the camera stores.
+
+On the camera's Audio page, upload the clip under **Clip** (any audio file, up to 30
+seconds) and try it with **Play on camera**. Then under **Sound on detection** choose
+NVR, with the NVR's camera, what it sees, zones (Frigate) and hours; that writes these lines and turns the
+camera's own siren on detection off:
+
+```toml
+[[camera]]
+name = "pano"
+# ...
+sound_follows = "yard"  # the NVR's camera whose detections play it
+sound_zones = ["driveway"]   # leave out for anywhere
+# sound_labels = ["person"]     # the default
+# sound_cooldown = 60           # least seconds between two plays; the default
+sound_hours = "dark"            # or "17:00-07:00"; leave out for any time
+```
+
+It plays once for each person Frigate tracks, not again while they stay, and no sooner than
+the cooldown after the last play. It is not played over someone talking through the
+camera. The clip is kept beside the config, in `sounds/<camera>.pcm`. Choosing Camera again
+hands it back to the camera's siren and keeps the lines with `sound_control = "camera"`.
+
+### Quick replies and the doorbell's auto reply
+
+On a doorbell, the Audio page keeps **Quick replies**: named clips of up to 30
+seconds ("Be right there", "Leave it at the door"). Each one is a button beside Talk on the
+Live tab, played through the speaker at a press. They are kept by reostream, beside the
+config in `sounds/<camera>/replies/`, so a camera's own storage is not involved. A camera
+counts as a doorbell when it says so (its support block's doorbellVersion), once it has been
+pressed, or when it already has an auto reply set.
+
+**Doorbell auto reply** plays one of them when the doorbell button is pressed and nobody
+talks back within the wait: from the page, the RTSP back channel or the Home app all count
+as answering. It is off until a reply is chosen, and sets these lines:
+
+```toml
+[[camera]]
+name = "doorbell"
+# ...
+reply_on_press = "Be right there"
+reply_wait = 10   # seconds; 0 plays it at once
+```
+
+### Webhooks
+
+Under Settings > Integrations > Webhooks, one URL per line. Every camera event is POSTed to
+each as JSON, the same body as the MQTT `event` topic:
+
+```json
+{"camera": "front_door", "kind": "person", "on": true, "time": "2026-12-08T18:02:03-06:00"}
+```
+
+Only starts are sent unless **Also send when each one ends** is ticked, and **Only these
+kinds** narrows it (person, vehicle, animal, visitor, motion). In the file:
+
+```toml
+[events]
+webhooks = ["http://192.168.1.10:5678/webhook/cameras"]
+webhook_kinds = ["person", "visitor"]
+# webhook_ends = true
+```
+
+A Discord webhook (`https://discord.com/api/webhooks/...`) is sent a line of text in Discord's
+own shape instead ("front_door: person at 18:02:03"), since Discord refuses the JSON above.
+So is ntfy: `https://ntfy.sh/<topic>`, or your own ntfy server written as
+`ntfy+http://192.168.1.5/<topic>`.
+
+## Frigate PTZ and autotracking (ONVIF)
+
+reostream can answer Frigate's PTZ requests itself and pass them to the camera over the
+same connection it streams on. That covers cameras whose own ONVIF can't: battery cameras,
+which have none, cameras behind an NVR or Home Hub, and autotracking, which Reolink's own
+ONVIF doesn't support.
+
+It is off until you turn it on. Add an `[onvif]` section to the config and restart:
+
+```toml
+[rtsp]
+username = "frigate"
+password = "$RTSP_PASSWORD"
+
+[onvif]
+# listen = "0.0.0.0:8563"
+```
+
+Frigate logs in with the `[rtsp]` username and password. Without them, `[onvif]` refuses to
+start unless you set `allow_no_password = true` under it, since anyone who can reach the
+port can move the cameras and change their presets. It also needs the control page
+running. In Docker, publish the port too (`-p 8563:8563`).
+
+Then, for each PTZ camera in Frigate's config:
+
+```yaml
+cameras:
+  back_yard:
+    onvif:
+      host: 192.168.1.20   # reostream
+      port: 8563
+      user: frigate
+      password: "{FRIGATE_RTSP_PASSWORD}"
+      profile: back_yard   # the camera's name in reostream
+```
+
+`profile` is how Frigate picks the camera among reostream's PTZ cameras; it needs Frigate
+0.18 or later. Frigate 0.17 has no `profile` and always takes the first PTZ camera, so on
+0.17 this works for one PTZ camera only.
+
+The camera's PTZ tab shows this block filled in. Restart Frigate after reostream has
+first seen a camera: Frigate reads the PTZ details and presets only when it starts.
+reostream reads a wired camera's when it starts; a battery camera's only when something
+wakes it, so open its Live tab and use Show presets once. After that they are kept, and
+Frigate never wakes the camera just to list them.
+
+- **Every Reolink PTZ** gets Frigate's arrows, zoom and presets, including battery cameras
+  (each move wakes the camera) and cameras behind an NVR or Home Hub.
+- **Autotracking** works on cameras that can center on a box: the RLC-823A 16X, RLC-823S1,
+  RLC-823S1W, RLC-823S2, P840, P850 and W840, wired and added by their own address. Add
+  `autotracking` to the `onvif` block as Frigate's docs describe; `zooming: absolute` and
+  `calibrate_on_startup: true` are a good start. Other cameras show the arrows only, on
+  purpose: tracking with them would be jumpy. A TrackMix tracks by itself, which you can
+  turn on under its PTZ tab.
+
 ## Apple Home (HomeKit)
 
 reostream can put the cameras in Apple's Home app itself, with no Homebridge or go2rtc in
-between. Turn it on under Settings > HomeKit, or in the config:
+between. Turn it on under Settings > Integrations > HomeKit, or in the config:
 
 ```toml
 [homekit]
@@ -633,7 +884,7 @@ Each camera has:
   video is passed through as the camera sends it: the Home app asks for a size and
   bitrate, and the sub stream goes as it is, which is what a phone screen needs and stays
   smooth when you watch from away through a home hub. For a sharper picture, tick the
-  camera under **Live view** on Settings > HomeKit (`homekit_main = true` in its
+  camera under **Live view** on Settings > Integrations > HomeKit (`homekit_main = true` in its
   `[[camera]]` block) and it sends its main stream instead, at several times the bitrate;
   an H.265 main stream still falls back to the sub stream. The sound is turned into Opus,
   which HomeKit needs, inside reostream.
@@ -652,9 +903,9 @@ Each camera has:
   last word. The streams a recorder reads keep both sides.
 - a motion sensor, on while the camera reports motion or any object (person, vehicle,
   animal). It is on the camera itself, so the Home app's motion notifications carry the
-  camera's picture: turn them on in the camera's settings in the Home app. A camera on its
-  own address feeds it with its own alerts, no MQTT needed; one behind an NVR or Home Hub
-  gets one only with a `motion_topic`.
+  camera's picture: turn them on in the camera's settings in the Home app. A wired camera
+  feeds it with its own alerts, on its own address or through its NVR, no MQTT needed; a
+  battery camera behind a Home Hub gets one only with a `motion_topic`.
 
 Limits:
 
@@ -670,19 +921,18 @@ Limits:
 - **Sound and talk** need the bridge added after v0.2.14. A Home app that added the
   cameras under v0.2.14 keeps the setup it saw then: no talk button, and it asks for a kind
   of sound reostream does not make, which the log says. Remove the bridge in the Home app
-  and add it again (Settings > HomeKit shows the code).
+  and add it again (Settings > Integrations > HomeKit shows the code).
 - **No recording** to iCloud (HomeKit Secure Video).
 - **Battery cameras are left out,** so the Home app never wakes them.
-- **Cameras behind an NVR or Home Hub** have video and pictures, but no motion sensor
-  unless they have a `motion_topic`: reostream has no alert connection of its own for
-  them.
+- **Battery cameras behind a Home Hub** have video and pictures, but no motion sensor
+  unless they have a `motion_topic`: reostream does not hold the hub open for them.
 
 Pairing keys and pairings are kept in `homekit/` beside `config.toml`; keep it with the
 rest of the data directory, or the Home app has to pair again.
 
 ### Starting over
 
-**Reset pairing** under Settings > HomeKit forgets every paired Home app and gives the
+**Reset pairing** under Settings > Integrations > HomeKit forgets every paired Home app and gives the
 bridge a new identity. Use it when the home was deleted, or the bridge shows **No
 Response** and will not come back. Remove the old bridge in the Home app (its settings,
 **Remove Bridge**), then add it again with the same code. Rooms and names are set up again
@@ -716,6 +966,15 @@ password = "$BACKYARD_PW"
   camera just after it finishes recording. A camera with no card sends motion only.
 - Its streams stay on demand whatever `streams` lists. Only `always_on` (below) keeps it
   awake, and only on one with constant power.
+
+### Adding one the search does not find
+
+The setup page's battery camera search only reaches the local network. For a battery camera
+on another VLAN, use **Add a battery camera by its UID** on the setup page with its address
+and UID. The UID is on the camera's sticker and in the Reolink app under the camera's info.
+reostream logs in once to check the password, which wakes the camera for a moment, and adds
+it with no streams so it can sleep. Battery cameras need host networking, or a fixed
+`REOSTREAM_BATTERY_UDP_PORT` as described under [Mac](#mac).
 
 ### Battery cameras in Frigate
 
