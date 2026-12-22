@@ -67,6 +67,10 @@ type Shared struct {
 
 	done chan struct{}
 
+	// lent are the connections lend gave out and not yet had back; demux
+	// passes each of them every message that is not video.
+	lent map[*Conn]struct{}
+
 	// onIdle is told when the last preview closes, so whatever holds this
 	// connection can decide whether to close it. See Pool.
 	onIdle func(*Shared)
@@ -145,6 +149,7 @@ func NewShared(conn *Conn, sup Support, supErr error) *Shared {
 		supErr:   supErr,
 		previews: map[previewKey]*preview{},
 		strays:   map[uint32]bool{},
+		lent:     map[*Conn]struct{}{},
 		done:     make(chan struct{}),
 	}
 	go s.demux()
@@ -315,6 +320,7 @@ func (s *Shared) ping() {
 func (s *Shared) demux() {
 	for m := range s.conn.Messages() {
 		if m.Header.MsgID != MsgIDVideo {
+			s.toLent(m)
 			continue
 		}
 		key := previewKey{byte(m.Header.EncOffset), byte(m.Header.EncOffset >> 8)}
@@ -401,9 +407,17 @@ func (s *Shared) demux() {
 		}
 	}
 	s.previews = map[previewKey]*preview{}
+	lent := s.lent
+	s.lent = map[*Conn]struct{}{}
 	s.mu.Unlock()
 	for _, r := range readers {
 		r.end(err)
+	}
+	for c := range lent {
+		c.readMu.Lock()
+		c.readErr = err
+		c.readMu.Unlock()
+		close(c.msgs)
 	}
 	close(s.done)
 }
@@ -499,4 +513,48 @@ func (r *Sub) Close() error {
 	r.quitOnce.Do(func() { close(r.quit) })
 	r.s.unsubscribe(r)
 	return nil
+}
+
+// lend returns a connection that asks its questions on this one: a camera
+// that allows one connection resets a second login (#44), so the page's
+// settings reads and writes have to share the connection its streams use.
+// It writes on the same socket and counter, gets every message that is not
+// video, and closing it leaves this connection and its streams running.
+func (s *Shared) lend() (*Conn, error) {
+	p := s.conn
+	c := &Conn{
+		nc: p.nc, w: p.w, opts: p.opts, nonce: p.nonce, cipher: p.cipher,
+		deviceInfo: p.deviceInfo, idle: p.idle,
+		msgs: make(chan Message, 256), done: make(chan struct{}),
+		parent: p, lender: s,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, ErrSharedClosed
+	}
+	s.lent[c] = struct{}{}
+	return c, nil
+}
+
+// giveBack ends a lent connection's share of the messages.
+func (s *Shared) giveBack(c *Conn) {
+	s.mu.Lock()
+	delete(s.lent, c)
+	s.mu.Unlock()
+}
+
+// toLent passes a message that is not video to every lent connection. A
+// borrower that is not reading loses it rather than holding up the video
+// behind it.
+func (s *Shared) toLent(m Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.lent {
+		select {
+		case c.msgs <- m:
+		case <-c.done:
+		default:
+		}
+	}
 }

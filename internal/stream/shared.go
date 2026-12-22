@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"sync"
 
 	"github.com/VoltTech21/reostream/internal/baichuan"
@@ -44,4 +45,19 @@ func currentPool() *baichuan.Pool {
 	poolMu.Lock()
 	defer poolMu.Unlock()
 	return pool
+}
+
+// Borrow lends the settings page the connection a camera that allows one
+// connection is streaming on (baichuan.Pool.Borrow): a second login to it
+// is reset (#44). baichuan.ErrNothingToBorrow means dial as usual.
+func Borrow(ctx context.Context, addr string, opts baichuan.Options) (*baichuan.Conn, error) {
+	for _, p := range []*baichuan.Pool{currentPool(), oneConnectionPool} {
+		if p == nil {
+			continue
+		}
+		if c, err := p.Borrow(ctx, addr, opts); err != baichuan.ErrNothingToBorrow {
+			return c, err
+		}
+	}
+	return nil, baichuan.ErrNothingToBorrow
 }

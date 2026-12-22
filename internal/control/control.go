@@ -163,6 +163,10 @@ type Options struct {
 	// so it can probe a fake camera instead of reaching for a real one.
 	Dial func(ctx context.Context, cam Camera) (*baichuan.Conn, error)
 
+	// Borrow lends the connection a one_connection camera's streams hold
+	// (stream.Borrow); baichuan.ErrNothingToBorrow, or Borrow nil, dials.
+	Borrow func(ctx context.Context, addr string, opts baichuan.Options) (*baichuan.Conn, error)
+
 	// CGIDial opens a CGI session to a camera, for the handful of settings
 	// reachable only over the camera's HTTP API: the floodlight, the
 	// clock. Nil means cgi.Dial against the camera's own address and

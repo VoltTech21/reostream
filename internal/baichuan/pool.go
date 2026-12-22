@@ -2,6 +2,7 @@ package baichuan
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -239,4 +240,36 @@ func (p *Pool) Connections() int {
 		}
 	}
 	return n
+}
+
+// ErrNothingToBorrow is Borrow finding no connection to lend: the camera
+// does not share one, or nothing is streaming from it. The caller dials as
+// it always has; with nothing streaming, the camera's one connection is free.
+var ErrNothingToBorrow = errors.New("baichuan: no shared connection to lend")
+
+// Borrow lends a connection on the one already open to a camera that allows
+// one connection (opts.OneConnection), for requests rather than video. See
+// Shared.lend.
+func (p *Pool) Borrow(ctx context.Context, addr string, opts Options) (*Conn, error) {
+	if !opts.OneConnection || opts.UID != "" {
+		return nil, ErrNothingToBorrow
+	}
+	p.mu.Lock()
+	var pick *Shared
+	if g := p.groups[poolKey(addr, opts)]; g != nil {
+		for _, s := range g.conns {
+			if !s.Closed() {
+				pick = s
+				break
+			}
+		}
+	}
+	p.mu.Unlock()
+	if pick == nil {
+		return nil, ErrNothingToBorrow
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return pick.lend()
 }

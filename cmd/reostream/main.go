@@ -413,6 +413,7 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			Listen:          listen,
 			RTSPListen:      rtspListenFor(cfg),
 			ControlListen:   controlListen,
+			Borrow:          stream.Borrow,
 		})
 		if err != nil {
 			cancelSup()
