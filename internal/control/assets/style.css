@@ -1917,6 +1917,9 @@ polyline.rule-shape { fill: none; }
 /* The camera or Frigate forms (floodlight, sound on detection): a row per
    field; the Frigate rows only while Frigate is picked. */
 .frigate-form:has(input[name="by"][value="camera"]:checked) .frigate-fields { display: none; }
+.frigate-form:has(input[name="by"][value="self"]:checked) .frigate-fields { display: none; }
+.frigate-form:not(:has(input[name="by"][value="self"]:checked)) .self-fields { display: none; }
+.frigate-form:has(input[name="by"][value="camera"]:checked) .clip-fields { display: none; }
 .frigate-form .control input[type="text"] { width: 18rem; max-width: 100%; }
 .frigate-form .control input.num { width: 6rem; }
 .frigate-form .unit { color: var(--muted); font-size: 12.5px; }

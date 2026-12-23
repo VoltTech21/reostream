@@ -1,0 +1,27 @@
+{{define "body"}}
+<div class="pagehead"><h1>Intercom</h1></div>
+<p class="hint">Talk on every ticked camera at once. Each camera opens its own talk session, as Talk on its page does, and hears what you say; nothing comes back. A battery camera wakes for it.</p>
+{{if .Cams}}
+<section id="talk" class="talk-card intercom">
+<div class="copy-cams intercom-cams">
+<label class="copy-all"><input type="checkbox" data-all> All</label>
+{{range .Cams}}<label><input type="checkbox" name="intercom-cam" value="{{.Name}}"{{if not .Battery}} checked{{end}}> {{.Name}}{{if .Battery}} <span class="hint">battery</span>{{end}}{{if .Unread}} <span class="hint">speaker not read yet</span>{{end}}</label>{{end}}
+</div>
+<div class="talk-row">
+<button type="button" id="talk-start" class="talk-pill"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Talk</span></button>
+<button type="button" id="talk-button" class="talk-pill talk-push" data-intercom="1" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talk-push-label">Push to talk</span></button>
+<button type="button" id="talk-end" class="talk-end" hidden>End</button>
+</div>
+<p class="hint talk-status" id="talk-status" aria-live="polite" hidden></p>
+</section>
+<script src="{{base}}/assets/talk.js" defer></script>
+<script>
+document.querySelectorAll('.intercom-cams [data-all]').forEach(function (all) {
+  var boxes = all.closest('.intercom-cams').querySelectorAll('input[name="intercom-cam"]');
+  all.addEventListener('change', function () { boxes.forEach(function (b) { b.checked = all.checked; }); });
+});
+</script>
+{{else}}
+<p>No camera here has a speaker reostream knows of.</p>
+{{end}}
+{{end}}

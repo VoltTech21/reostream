@@ -73,6 +73,7 @@ type eventRelay struct {
 	// Assistant discovery topic the relay has published, so the next one
 	// can remove what it no longer announces. See hadiscovery.go.
 	mq         *mqtt.Client
+	prefix     string
 	discovered map[string]bool
 	// learned is the haLearned kinds each camera has reported, camera ->
 	// kinds. It outlives the relay being replaced, so a config change
@@ -246,6 +247,15 @@ func (r *eventRelay) sawPress(camera string) bool {
 	return false
 }
 
+func hasCameraSound(cams []config.Camera) bool {
+	for _, c := range cams {
+		if c.CameraSound() {
+			return true
+		}
+	}
+	return false
+}
+
 // frigateLabel maps a camera's object type to Frigate's label for it.
 func frigateLabel(kind string) string {
 	switch kind {
@@ -288,6 +298,9 @@ func (s *Server) syncRelay() {
 	var discovery []discoveryMessage
 	if ev.MQTT != "" && ev.HADiscovery {
 		discovery = haDiscoveryMessages(prefix, buildVersion(), cfg.Cameras)
+		if m, ok := haModeConfig(prefix, buildVersion(), s.loadModes()); ok {
+			discovery = append(discovery, m)
+		}
 	}
 	s.relay.mu.Lock()
 	listen := s.relay.listen
@@ -295,7 +308,7 @@ func (s *Server) syncRelay() {
 	key := ""
 	// Each of these needs the cameras' own alerts heard: an auto reply
 	// does even with nothing to send them to.
-	if ev.MQTT != "" || ev.Frigate != "" || listen != nil || len(ev.Webhooks) > 0 || len(pressRulesKey(cfg.Cameras)) > 0 {
+	if ev.MQTT != "" || ev.Frigate != "" || listen != nil || len(ev.Webhooks) > 0 || len(pressRulesKey(cfg.Cameras)) > 0 || hasCameraSound(cfg.Cameras) {
 		b, _ := json.Marshal(ev)
 		t, _ := json.Marshal(topics)
 		d, _ := json.Marshal(discovery)
@@ -341,6 +354,7 @@ func (s *Server) syncRelay() {
 		}
 	}
 	s.relay.mq = mq
+	s.relay.prefix = prefix
 	s.relay.discovered = map[string]bool{}
 	for _, m := range discovery {
 		s.relay.discovered[m.Topic] = true
@@ -358,6 +372,7 @@ func (s *Server) syncRelay() {
 	fr := &frigateEvents{base: strings.TrimRight(ev.Frigate, "/"), motion: ev.FrigateMotion, open: map[string]string{}}
 	var pubMu sync.Mutex
 	marks := newMarker(markRules(cfg), nil)
+	sounds := s.followSounds(ctx, cfg.Cameras)
 	// A mark is told on its own goroutine, in order, under pubMu: it can
 	// start inside handle, which already holds pubMu.
 	markQ := make(chan relayEvent, 256)
@@ -454,6 +469,7 @@ func (s *Server) syncRelay() {
 			presses.press(ctx, c.Camera, c.Time)
 		}
 		marks.camera(c.Camera, c.Kind, c.On, c.Time)
+		sounds.camera(c.Camera, c.Kind, c.On, c.Time)
 		hooks.send(e)
 		e.Note = strings.Join(notes, "; ")
 		s.relay.remember(e)
@@ -485,8 +501,12 @@ func (s *Server) syncRelay() {
 	}
 	if ev.MQTT != "" {
 		s.listenCommands(ctx, mq, ev, prefix, cfg.Cameras)
+		s.listenModes(ctx, ev, prefix)
+		if cur := s.loadModes().Current; cur != "" {
+			mq.Publish(modeStateTopic(prefix), []byte(cur), 0, true)
+		}
 		var ls []nvrListener
-		for _, l := range []*nvrListener{s.followLights(ctx, mq, prefix, cfg.Cameras), s.followSounds(ctx, cfg.Cameras)} {
+		for _, l := range []*nvrListener{s.followLights(ctx, mq, prefix, cfg.Cameras), sounds.nvr()} {
 			if l != nil {
 				ls = append(ls, *l)
 			}

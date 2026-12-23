@@ -19,6 +19,15 @@
   // With Save talk on, the timer's place is kept from the start of the
   // session, so Push to talk does not shrink when the first reading comes.
   var records = btn.closest('.talk-card').dataset.record === '1';
+  // On the Intercom page the button talks to every ticked camera through
+  // /intercom/talk; nothing comes back and nothing is recorded.
+  var intercom = btn.dataset.intercom === '1';
+  function talkPath(rate) {
+    if (!intercom) return '/cameras/' + encodeURIComponent(btn.dataset.camera) + '/talk?rate=' + rate;
+    var cams = [];
+    document.querySelectorAll('input[name="intercom-cam"]:checked').forEach(function (b) { cams.push(b.value); });
+    return cams.length ? '/intercom/talk?cams=' + encodeURIComponent(cams.join(',')) + '&rate=' + rate : '';
+  }
   var recKick = function () {};
   function showSession(on) {
     startBtn.hidden = on;
@@ -37,6 +46,7 @@
   // What went wrong here also goes to reostream's log, under the camera,
   // so a problem report needs the log and not the browser's console (#55).
   function report(msg) {
+    if (intercom) return;
     try {
       fetch(pageBase + '/cameras/' + encodeURIComponent(btn.dataset.camera) + '/talk/report',
         {method: 'POST', body: new URLSearchParams({m: msg + ' (' + navigator.userAgent + ')'})}).catch(function () {});
@@ -167,8 +177,13 @@
     muteLive();
     playAt = 0;
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(proto + '//' + location.host + pageBase + '/cameras/' +
-      encodeURIComponent(btn.dataset.camera) + '/talk?rate=' + Math.round(ctx.sampleRate));
+    var path = talkPath(Math.round(ctx.sampleRate));
+    if (!path) {
+      closeAll();
+      say('Tick at least one camera.');
+      return;
+    }
+    ws = new WebSocket(proto + '//' + location.host + pageBase + path);
     ws.binaryType = 'arraybuffer';
     // For reostream's log: how the microphone was set up here.
     ws.onopen = function () {

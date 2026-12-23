@@ -386,6 +386,29 @@ you would rather it left the camera alone, untick the box on the add form; a set
 needs the web page then says so, with a button to turn it on, and you can change any of
 them under the camera's Settings > Network services.
 
+### Intercom
+
+**Intercom** in the menu talks on every ticked camera at once. Press Talk, then hold Push to
+talk: each camera opens its own talk session, as Talk on its page does, and plays what you
+say. Nothing comes back from the cameras. A camera that cannot be reached is named and the
+rest carry on.
+
+### Modes
+
+**Modes** in the menu are named sets of switches applied in one go: push notifications,
+siren on detection, recording to the SD card, email, FTP and reostream's own sound on
+detection, each turned on, off or left as it is, on every camera or the ones you tick.
+Home with the sirens and push off, Away with everything on, Night with only the outdoor
+sirens. Apply one on the page, from Home Assistant's **Mode** select on the reostream
+device, or by publishing its name to `<prefix>/mode/set`; the mode now on is published,
+retained, on `<prefix>/mode`. Modes are kept in `modes.json` beside the config.
+
+### Copying a schedule
+
+Each schedule (recording, push, siren, tracking) has **Copy to other cameras**. It copies
+every table of that schedule as saved on this camera. A table the other camera does not
+have, or has with a different number of slots, is skipped and the copy says so.
+
 ### Behind a reverse proxy
 
 To serve the page under a path rather than at the root of its own host, set
@@ -733,7 +756,7 @@ gone, even if the camera calls its lit picture day.
 A time window such as `"17:00-07:00"` is on reostream's own clock. In Docker that is UTC
 unless the container has `TZ` set, for example `-e TZ=America/Chicago`.
 
-### A sound played on your NVR's detections (`sound_follows`)
+### Your own sound on detection (`sound_follows`, `sound_by`)
 
 A camera with a speaker can play a clip of your own when Frigate sees someone, instead of
 its siren on its own detection. reostream plays the clip over two-way talk, so it is not held
@@ -757,8 +780,27 @@ sound_hours = "dark"            # or "17:00-07:00"; leave out for any time
 
 It plays once for each person Frigate tracks, not again while they stay, and no sooner than
 the cooldown after the last play. It is not played over someone talking through the
-camera. The clip is kept beside the config, in `sounds/<camera>.pcm`. Choosing Camera again
+camera. The clip is kept beside the config, in `sounds/<camera>.pcm`. Choosing Siren again
 hands it back to the camera's siren and keeps the lines with `sound_control = "camera"`.
+
+**Several clips.** Every clip under **Saved clips** (the quick replies) can be played too.
+Tick the ones to play under Sound on detection, and pick what happens with several: the
+next one each time, one at random, or all of them one after another.
+
+**Playing on.** A clip always plays to its end, whatever the detection does. **Keep playing**
+plays on, clip after clip, while what was seen is still there and for that many seconds after
+it leaves, up to 10 minutes in all.
+
+**The camera's own detection.** Choose **camera clips** and the camera's own person,
+vehicle, animal or package detection plays them, with no NVR or MQTT broker needed. There
+are no zones that way; hours, the cooldown and the clip choices all apply.
+
+```toml
+sound_by = "camera"                    # leave out to follow the NVR
+sound_clips = ["(clip)", "Go away"]    # "(clip)" is the one under Clip; leave out for it alone
+sound_order = "random"                 # "rotate" (the default), "random" or "all"
+sound_after = 30                       # keep playing until 30 s after they leave; 0 plays once
+```
 
 ### Quick replies and the doorbell's auto reply
 

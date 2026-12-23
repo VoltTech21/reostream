@@ -38,6 +38,16 @@ type Enc struct {
 	Extern EncStream `json:"extStream"`
 }
 
+// GOPChoices lists GOPMin to GOPMax. The interframe space is in seconds:
+// the camera's frame rate times it is the keyframe interval in frames.
+func (o EncStreamOptions) GOPChoices() []int {
+	var out []int
+	for g := o.GOPMin; g <= o.GOPMax && g > 0; g++ {
+		out = append(out, g)
+	}
+	return out
+}
+
 // EncStreamOptions is what one stream will accept, as the camera reports
 // it rather than as anything here assumes.
 //

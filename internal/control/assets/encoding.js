@@ -75,14 +75,20 @@
     return had !== el.value;
   }
 
+  // The keyframe choices for a size: whole seconds from min to max, the
+  // pick kept when the new range still has it.
   function bound(id, min, max) {
     var el = document.getElementById(id);
     if (!el || min === undefined) return;
-    el.min = String(min);
-    el.max = String(max);
-    var n = Number(el.value);
-    if (n < min) el.value = String(min);
-    if (n > max) el.value = String(max);
+    var had = Number(el.value);
+    el.textContent = '';
+    for (var g = min; g <= max; g++) {
+      var opt = document.createElement('option');
+      opt.value = String(g);
+      opt.textContent = g + ' s' + (g === 1 ? ' (recommended)' : '');
+      el.appendChild(opt);
+    }
+    el.value = String(Math.min(Math.max(had, min), max));
   }
 
   function applySize() {

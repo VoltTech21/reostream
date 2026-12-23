@@ -1,0 +1,36 @@
+{{define "body"}}
+<div class="pagehead"><h1>Modes</h1></div>
+<p class="hint">A mode turns switches on or off on its cameras in one go: Home with the sirens and push off, Away with everything on, Night with only the outdoor sirens. Apply one here, or from Home Assistant's reostream Mode select, or by sending its name to <code>&lt;prefix&gt;/mode/set</code> over MQTT. A camera without a switch is left alone.</p>
+{{range .Modes}}{{template "modeform" dict "M" . "Cameras" $.Cameras}}{{end}}
+<details class="mode-new"{{if not .Modes}} open{{end}}>
+<summary>Add a mode</summary>
+{{template "modeform" dict "M" .New "Cameras" .Cameras}}
+</details>
+{{end}}
+
+{{define "modeform"}}{{$m := .M}}
+<section class="mode{{if $m.Current}} mode-current{{end}}">
+{{if $m.Name}}<div class="sec-head"><h2>{{$m.Name}}</h2>{{if $m.Current}}<span class="tag">on now</span>{{end}}
+<span class="sec-actions">
+<form method="post" action="{{base}}/modes/apply" style="display:inline"><input type="hidden" name="name" value="{{$m.Name}}"><button type="submit">Apply</button></form>
+<form method="post" action="{{base}}/modes/delete" style="display:inline" onsubmit="return confirm('Delete this mode?')"><input type="hidden" name="name" value="{{$m.Name}}"><button type="submit" class="linkish">Delete</button></form>
+</span></div>{{end}}
+<form class="mode-edit" method="post" action="{{base}}/modes/save">
+<input type="hidden" name="was" value="{{$m.Name}}">
+<div class="setting"><p>Name</p><div class="control"><input type="text" name="name" value="{{$m.Name}}" placeholder="Away" maxlength="40" required aria-label="Mode name"></div></div>
+<div class="setting"><p>Cameras</p><div class="control copy-cams">
+<label class="copy-all"><input type="checkbox" name="all" value="1"{{if $m.All}} checked{{end}}> All</label>
+{{range $.Cameras}}<label><input type="checkbox" name="cam" value="{{.}}"{{if index $m.Cameras .}} checked{{end}}> {{.}}</label>{{end}}
+</div></div>
+{{range $m.Switches}}
+<div class="setting"><p>{{.Label}}</p><div class="control">
+<div class="segmented" role="radiogroup" aria-label="{{.Label}}">
+<label><input type="radio" name="sw.{{.Key}}" value=""{{if eq .State ""}} checked{{end}}><span>leave</span></label>
+<label><input type="radio" name="sw.{{.Key}}" value="on"{{if eq .State "on"}} checked{{end}}><span>on</span></label>
+<label><input type="radio" name="sw.{{.Key}}" value="off"{{if eq .State "off"}} checked{{end}}><span>off</span></label>
+</div></div></div>
+{{end}}
+<div class="setting"><p></p><div class="control"><button type="submit" class="quiet">Save</button></div></div>
+</form>
+</section>
+{{end}}

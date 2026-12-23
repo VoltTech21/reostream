@@ -163,7 +163,7 @@
 {{if .RulesRead}}{{if not .Rules}}<section><p class="hint">This camera has no smart rules (line crossing, zone intrusion and the like).</p></section>{{end}}{{range .Rules}}{{template "rules" dict "R" . "P" $}}{{end}}{{end}}
 {{if and (eq .Cat "audio") (index .ResolvedBlock "Speaker") .HasSiren}}{{template "sound" .}}{{end}}
 {{if and (eq .Cat "audio") .HasSoundControl}}{{template "soundfollow" .}}{{end}}
-{{if and (eq .Cat "audio") .HasSoundControl .Doorbell}}{{template "replies" .}}{{end}}
+{{if and (eq .Cat "audio") .HasSoundControl}}{{template "replies" .}}{{end}}
 {{with .TrackLimit}}{{template "tracklimit" dict "T" . "P" $}}{{end}}
 {{range .Schedules}}{{template "schedule" dict "S" . "P" $}}{{end}}
 {{if .NoCard}}</div>{{end}}
@@ -240,11 +240,11 @@
 </div>
 
 <div class="setting">
-<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="enc-main-gop">Main interframe space</label>{{template "info" "Frames between keyframes. Lower recovers faster after a dropout but uses more data."}}</p>
+<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="enc-main-gop">Main keyframe every</label>{{template "info" "How often the camera sends a whole picture (a keyframe). Every 1 s starts faster in Frigate and live view and recovers sooner after a dropout; 2 s uses a little less data."}}</p>
 <div class="control">
-<input type="number" id="enc-main-gop" name="main_gop" step="1"
- min="{{$main.GOPMin}}" max="{{$main.GOPMax}}" value="{{$enc.Current.Main.GOP}}">
-<span class="hint">{{$main.GOPMin}} to {{$main.GOPMax}}</span>
+<select id="enc-main-gop" name="main_gop">
+{{if not $main.GOPChoices}}<option value="{{$enc.Current.Main.GOP}}" selected>{{$enc.Current.Main.GOP}} s</option>{{end}}{{range $main.GOPChoices}}<option value="{{.}}"{{if eq . $enc.Current.Main.GOP}} selected{{end}}>{{.}} s{{if eq . 1}} (recommended){{end}}</option>{{end}}
+</select>
 </div>
 </div>
 
@@ -268,11 +268,11 @@
 </div>
 
 <div class="setting">
-<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="enc-sub-gop">Sub interframe space</label></p>
+<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span><label for="enc-sub-gop">Sub keyframe every</label></p>
 <div class="control">
-<input type="number" id="enc-sub-gop" name="sub_gop" step="1"
- min="{{$sub.GOPMin}}" max="{{$sub.GOPMax}}" value="{{$enc.Current.Sub.GOP}}">
-<span class="hint">{{$sub.GOPMin}} to {{$sub.GOPMax}}</span>
+<select id="enc-sub-gop" name="sub_gop">
+{{if not $sub.GOPChoices}}<option value="{{$enc.Current.Sub.GOP}}" selected>{{$enc.Current.Sub.GOP}} s</option>{{end}}{{range $sub.GOPChoices}}<option value="{{.}}"{{if eq . $enc.Current.Sub.GOP}} selected{{end}}>{{.}} s{{if eq . 1}} (recommended){{end}}</option>{{end}}
+</select>
 </div>
 </div>
 
@@ -726,7 +726,7 @@ function netConfirm(f) {
 {{$current := index $.Values (.Key .XPath)}}{{$field := .}}
 <div class="setting" id="row-{{.Slug}}">
 <p><span class="tier tier-{{$group.Tier}}" title="{{$group.TierLabel}}"></span>{{.Label}}{{with .Help}}{{template "info" .}}{{end}}{{if $.Reset .}}<span class="changed" title="Changed from factory"></span>{{end}}</p>
-<form class="control autosave" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/settings"{{if $group.ConfirmReason}} onsubmit="return confirm('{{$group.ConfirmReason}}')"{{end}}>
+<form class="control autosave" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/settings"{{if $group.ConfirmReason}} onsubmit="return {{if $group.ConfirmOnly}}this.elements['value'].value!=='{{$group.ConfirmOnly}}'||{{end}}confirm('{{$group.ConfirmReason}}')"{{end}}>
 <input type="hidden" name="block" value="{{index $.ResolvedBlock $group.Title}}">
 <input type="hidden" name="return" value="/cameras/{{$.Camera.Name}}/settings/{{$.Cat}}">
 {{/* FormXPath, not XPath: a control that changes two elements together
@@ -855,7 +855,20 @@ window.addEventListener("load", function () {
      slot day*24+hour. Each kind of detection has its own table; the tabs
      pick which one the grid edits, and Save writes only that one. */}}
 <section class="sched">
-<div class="sec-head"><h2>{{$s.Title}}</h2><span class="sec-where">on camera</span></div>
+<div class="sec-head"><h2>{{$s.Title}}</h2><span class="sec-where">on camera</span>
+{{if gt (len $.Head.Cameras) 1}}<span class="sec-actions"><button type="button" class="linkish copy-open" aria-expanded="false">&#10697; Copy to other cameras</button></span>{{end}}</div>
+{{if gt (len $.Head.Cameras) 1}}
+<form class="copy-panel" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/schedule/copy" data-report hidden>
+<input type="hidden" name="block" value="{{$s.Block}}">
+<input type="hidden" name="return" value="/cameras/{{$.Camera.Name}}/settings/{{$.Cat}}">
+<p class="hint">Copy every table of the {{$s.Title}}, as saved on this camera, to:</p>
+<div class="copy-cams">
+<label class="copy-all"><input type="checkbox" data-all> All</label>
+{{range $.Head.Cameras}}{{if ne .Name $.Camera.Name}}<label><input type="checkbox" name="to" value="{{.Name}}"> {{.Name}}</label>{{end}}{{end}}
+</div>
+<button type="submit">Copy</button>
+</form>
+{{end}}
 {{with $s.Blurb}}<p class="hint">{{.}}</p>{{end}}
 <form class="control" method="post" action="{{base}}/cameras/{{$.Camera.Name}}/schedule">
 <input type="hidden" name="block" value="{{$s.Block}}">
@@ -1004,23 +1017,36 @@ window.addEventListener("load", function () {
 {{define "soundfollow"}}{{$sc := .SoundControl}}
 <section>
 <div class="sec-head"><h2>Sound on detection</h2><span class="sec-where">reostream</span></div>
-<p class="hint">Camera: the camera's own siren on its own detection. NVR: reostream plays the clip below through the speaker when {{$sc.Rule.NVR}} sees what you choose, once each time, and turns the camera's own siren on detection off. Switching moves both together.</p>
+<p class="hint">Siren: the camera's own siren on its own detection. Camera clips: reostream plays your clips through the speaker on the camera's own detection. NVR clips: the same, when {{$sc.Rule.NVR}} sees what you choose. Either clip choice turns the camera's own siren on detection off; switching moves both together.</p>
 <form class="frigate-form" method="post" action="{{base}}/cameras/{{.Camera.Name}}/sound/control" onsubmit="return confirm('Change what sounds on detection?')">
 <div class="setting">
-<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span>Sounded by{{template "info" "Camera: its own siren on its own detection. NVR: the clip below, on your NVR's detections. Your NVR is picked under Integrations, NVR."}}</p>
+<p><span class="tier tier-instant" title="Saves instantly, nothing stops"></span>Sounded by{{template "info" "Siren: the camera's own siren on its own detection. Camera clips: your clips, on the camera's own detection, no NVR needed. NVR clips: your clips, on your NVR's detections, with its zones. Your NVR is picked under Integrations, NVR."}}</p>
 <div class="control">
 <div class="segmented" data-tool role="radiogroup" aria-label="Sound on detection by">
-<label><input type="radio" name="by" value="camera"{{if not $sc.Frigate}} checked{{end}}><span>camera</span></label>
-<label><input type="radio" name="by" value="nvr"{{if $sc.Frigate}} checked{{end}}><span>NVR</span></label>
+<label><input type="radio" name="by" value="camera"{{if eq $sc.By "camera"}} checked{{end}}><span>siren</span></label>
+<label><input type="radio" name="by" value="self"{{if eq $sc.By "self"}} checked{{end}}><span>camera clips</span></label>
+<label><input type="radio" name="by" value="nvr"{{if eq $sc.By "nvr"}} checked{{end}}><span>NVR clips</span></label>
 </div>
 </div>
 </div>
 <div class="frigate-fields">
 {{template "rulewhat" $sc.Rule}}
+</div>
+<div class="self-fields">
+<div class="setting"><p>Plays for{{template "info" "What the camera's own detection saw. None ticked is person."}}</p><div class="control" style="display:flex;flex-wrap:wrap;gap:6px 14px">{{range $sc.SelfLabels}}<label class="inline-check"><input type="checkbox" name="self_labels" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Name}}</label>{{end}}</div></div>
+</div>
+<div class="clip-fields">
+<div class="setting"><p>Clips{{template "info" "The clip below and your saved clips. Add more under Saved clips. None ticked is the clip below."}}</p><div class="control" style="display:flex;flex-wrap:wrap;gap:6px 14px">{{range $sc.Clips}}<label class="inline-check"><input type="checkbox" name="clips" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Name}}</label>{{end}}</div></div>
+<div class="setting"><p>With several{{template "info" "Next each time: the first, then the second, and so on. One at random. All: every ticked clip, one after another."}}</p><div class="control"><select name="order" aria-label="With several clips">
+<option value="rotate"{{if eq $sc.Order "rotate"}} selected{{end}}>next each time</option>
+<option value="random"{{if eq $sc.Order "random"}} selected{{end}}>one at random</option>
+<option value="all"{{if eq $sc.Order "all"}} selected{{end}}>all, in turn</option>
+</select></div></div>
+<div class="setting"><p>Keep playing{{template "info" "0 plays once, always to the end. More keeps playing, clip after clip, while it is still there and for this long after it leaves. At most 10 minutes in all."}}</p><div class="control"><input type="number" name="after" min="0" max="600" value="{{if $sc.After}}{{$sc.After}}{{end}}" placeholder="0" aria-label="Keep playing after it leaves, seconds" class="num"> <span class="unit">seconds after it leaves</span></div></div>
 <div class="setting"><p>At most once every</p><div class="control"><input type="number" name="cooldown" min="0" max="86400" value="{{if $sc.Cooldown}}{{$sc.Cooldown}}{{end}}" placeholder="60" aria-label="At most once every, seconds" class="num"> <span class="unit">seconds</span></div></div>
 {{template "rulewhen" $sc.Rule}}
 </div>
-<div class="setting frigate-save"><p></p><div class="control"><button type="submit">Save</button>{{if $sc.Frigate}}<span class="hint">Now: plays the clip for {{$sc.Summary}}.</span>{{end}}</div></div>
+<div class="setting frigate-save"><p></p><div class="control"><button type="submit">Save</button>{{if ne $sc.By "camera"}}<span class="hint">Now: plays for {{$sc.Summary}}.</span>{{end}}</div></div>
 </form>
 </section>
 <section class="sound" data-camera="{{.Camera.Name}}" data-max="30" data-upload="clip" data-test="clip/test" data-confirm="Play the clip out loud on the camera?">
@@ -1040,8 +1066,8 @@ window.addEventListener("load", function () {
 
 {{define "replies"}}
 <section class="sound" data-camera="{{.Camera.Name}}" data-max="30" data-upload="replies" data-named="1" data-test="" data-confirm="">
-<div class="sec-head"><h2>Quick replies</h2><span class="sec-where">reostream</span></div>
-<p class="hint">Named clips, each a button beside Talk on the Live tab, played through the speaker at a press. Upload a file or Record one. Kept by reostream; nothing is stored on the camera.</p>
+<div class="sec-head"><h2>Saved clips</h2><span class="sec-where">reostream</span></div>
+<p class="hint">Named clips, each a quick reply button beside Talk on the Live tab, and each one Sound on detection can play. Upload a file or Record one. Kept by reostream; nothing is stored on the camera.</p>
 {{template "soundspec" 30}}
 {{range .Replies}}
 <div class="setting">
@@ -1061,7 +1087,7 @@ window.addEventListener("load", function () {
 </div>
 <p class="hint sound-msg" aria-live="polite"></p>
 </section>
-<section>
+{{if .Doorbell}}<section>
 <div class="sec-head"><h2>Doorbell auto reply</h2><span class="sec-where">reostream</span></div>
 <p class="hint">When the doorbell button is pressed and nobody talks back within the wait, reostream plays this reply. Off until you choose one.</p>
 <form class="setting" method="post" action="{{base}}/cameras/{{.Camera.Name}}/autoreply">
@@ -1072,7 +1098,7 @@ window.addEventListener("load", function () {
 <button type="submit" class="quiet">Save</button>
 </div>
 </form>
-</section>
+</section>{{end}}
 {{end}}
 
 {{define "soundspec"}}<p class="hint">Any audio file (MP3, WAV, M4A...), up to {{.}} seconds; longer is cut. Record needs https or localhost, as Talk does.</p>{{end}}

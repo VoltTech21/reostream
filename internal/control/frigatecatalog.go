@@ -310,21 +310,29 @@ func parseRuleForm(r *http.Request) (ruleForm, error) {
 	if slices.Equal(f.Labels, []string{"person"}) {
 		f.Labels = nil
 	}
+	var err error
+	f.Hours, err = parseRuleHours(r)
+	return f, err
+}
+
+// parseRuleHours reads the rule's When fields as a *_hours value.
+func parseRuleHours(r *http.Request) (string, error) {
 	switch when := r.FormValue("when"); when {
 	case "", "any":
+		return "", nil
 	case "dark":
-		f.Hours = "dark"
+		return "dark", nil
 	case "between":
 		from, to := strings.TrimSpace(r.FormValue("from")), strings.TrimSpace(r.FormValue("to"))
 		if from == "" || to == "" {
-			return f, fmt.Errorf("give both times for between")
+			return "", fmt.Errorf("give both times for between")
 		}
-		f.Hours = from + "-" + to
-		if _, _, err := config.ParseHours(f.Hours); err != nil {
-			return f, err
+		h := from + "-" + to
+		if _, _, err := config.ParseHours(h); err != nil {
+			return "", err
 		}
+		return h, nil
 	default:
-		return f, fmt.Errorf("%q is not any, dark or between", when)
+		return "", fmt.Errorf("%q is not any, dark or between", when)
 	}
-	return f, nil
 }

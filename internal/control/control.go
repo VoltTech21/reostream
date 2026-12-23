@@ -43,7 +43,7 @@ import (
 // renders with the wrong chrome. Any template added under templates/ must
 // be added to this list too.
 //
-//go:embed templates/password.html templates/accounts.html templates/blocks.html templates/claim.html templates/discover.html templates/addfound.html templates/camera.html templates/camshell.html templates/appsettings.html templates/about.html templates/nvr.html templates/events.html templates/homekit.html templates/raw.html templates/recordings.html templates/cameras.html templates/config.html templates/dashboard.html templates/wall.html templates/flash.html templates/layout.html templates/login.html templates/logs.html templates/probe.html templates/result.html templates/setup.html templates/time.html templates/fleettime.html templates/urls.html templates/view.html templates/align.html
+//go:embed templates/password.html templates/accounts.html templates/blocks.html templates/claim.html templates/discover.html templates/addfound.html templates/camera.html templates/camshell.html templates/appsettings.html templates/about.html templates/nvr.html templates/events.html templates/homekit.html templates/raw.html templates/recordings.html templates/cameras.html templates/config.html templates/dashboard.html templates/wall.html templates/flash.html templates/layout.html templates/login.html templates/logs.html templates/probe.html templates/result.html templates/setup.html templates/time.html templates/fleettime.html templates/urls.html templates/view.html templates/align.html templates/intercom.html templates/modes.html
 var templateFS embed.FS
 
 // Explicit, for the same reason the template list above is, plus one of
@@ -189,6 +189,7 @@ type Server struct {
 	nights nightBook
 	// clips keeps one sound_follows clip at a time on each camera.
 	clips clipPlayer
+	modes modeStore
 	// reports gathers each camera's first facts into one log line.
 	reports reportBatch
 	// catalog caches what each Frigate camera tracks, for the Lights page.
@@ -561,6 +562,13 @@ var routePatterns = []string{
 	"POST /cameras/{name}/settings",
 	"POST /cameras/{name}/rename",
 	"POST /cameras/{name}/schedule",
+	"POST /cameras/{name}/schedule/copy",
+	"GET /intercom",
+	"GET /modes",
+	"POST /modes/save",
+	"POST /modes/delete",
+	"POST /modes/apply",
+	"GET /intercom/talk",
 	"POST /cameras/{name}/zone",
 	"POST /cameras/{name}/mask",
 	"POST /cameras/{name}/rule",
@@ -726,6 +734,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /cameras/{name}/settings", s.wrap(http.HandlerFunc(s.serveApplySetting)))
 	mux.Handle("POST /cameras/{name}/rename", s.wrap(http.HandlerFunc(s.serveRename)))
 	mux.Handle("POST /cameras/{name}/schedule", s.wrap(http.HandlerFunc(s.serveSchedule)))
+	mux.Handle("POST /cameras/{name}/schedule/copy", s.wrap(http.HandlerFunc(s.serveScheduleCopy)))
+	mux.Handle("GET /intercom", s.wrap(http.HandlerFunc(s.serveIntercomPage)))
+	mux.Handle("GET /modes", s.wrap(http.HandlerFunc(s.serveModesPage)))
+	mux.Handle("POST /modes/save", s.wrap(http.HandlerFunc(s.serveModeSave)))
+	mux.Handle("POST /modes/delete", s.wrap(http.HandlerFunc(s.serveModeDelete)))
+	mux.Handle("POST /modes/apply", s.wrap(http.HandlerFunc(s.serveModeApply)))
+	mux.Handle("GET /intercom/talk", s.wrap(http.HandlerFunc(s.serveIntercomTalk)))
 	mux.Handle("POST /cameras/{name}/zone", s.wrap(http.HandlerFunc(s.serveZone)))
 	mux.Handle("POST /cameras/{name}/mask", s.wrap(http.HandlerFunc(s.serveMask)))
 	mux.Handle("POST /cameras/{name}/rule", s.wrap(http.HandlerFunc(s.serveRule)))

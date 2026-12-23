@@ -104,6 +104,20 @@ type Camera struct {
 	SoundCooldown int `toml:"sound_cooldown"`
 	// SoundControl is as LightControl: "camera" pauses the rule.
 	SoundControl string `toml:"sound_control"`
+	// SoundBy "camera" plays on the camera's own detections instead of
+	// the recorder's: no NVR or broker needed. sound_follows and
+	// sound_zones are kept for switching back, and unused.
+	SoundBy string `toml:"sound_by"`
+	// SoundClips are the clips played, by quick reply name, SoundClip
+	// for the clip uploaded under Sound on detection. Empty is that
+	// clip alone.
+	SoundClips []string `toml:"sound_clips"`
+	// SoundOrder picks among several: "rotate" (the default) plays the
+	// next each time, "random" any one, "all" every one in turn.
+	SoundOrder string `toml:"sound_order"`
+	// SoundAfter keeps playing, clip after clip, while what was seen is
+	// still there and for this many seconds after it goes. 0 plays once.
+	SoundAfter int `toml:"sound_after"`
 
 	// AlsoMark names other cameras marked whenever this one detects
 	// something: each gets prefix/<camera>/marked ON with the webhooks
@@ -791,12 +805,64 @@ func (cam Camera) MarksByNVR(ev *EventsConfig) bool {
 	return ev != nil && ev.MQTT != ""
 }
 
+// SoundClip names the clip uploaded under Sound on detection in
+// sound_clips. A quick reply's name cannot hold the parentheses.
+const SoundClip = "(clip)"
+
 // FrigateSound reports whether reostream plays cam's clip from Frigate.
 func (cam Camera) FrigateSound() bool {
-	return cam.SoundFollows != "" && cam.SoundControl != "camera"
+	return cam.SoundFollows != "" && cam.SoundControl != "camera" && cam.SoundBy != "camera"
+}
+
+// CameraSound reports whether reostream plays cam's clip on the camera's
+// own detections.
+func (cam Camera) CameraSound() bool {
+	return cam.SoundBy == "camera" && cam.SoundControl != "camera"
+}
+
+func (cam Camera) validateSoundPlay() error {
+	switch cam.SoundOrder {
+	case "", "rotate", "random", "all":
+	default:
+		return fmt.Errorf("camera %q: sound_order is %q; use \"rotate\", \"random\" or \"all\"", cam.Name, cam.SoundOrder)
+	}
+	if cam.SoundAfter < 0 || cam.SoundAfter > 600 {
+		return fmt.Errorf("camera %q: sound_after is %d; use 0 to 600 seconds", cam.Name, cam.SoundAfter)
+	}
+	for _, c := range cam.SoundClips {
+		if strings.TrimSpace(c) == "" {
+			return fmt.Errorf("camera %q: sound_clips holds an empty name", cam.Name)
+		}
+	}
+	return nil
 }
 
 func (cam Camera) validateSound(ev *EventsConfig) error {
+	if err := cam.validateSoundPlay(); err != nil {
+		return err
+	}
+	switch cam.SoundBy {
+	case "", "nvr":
+	case "camera":
+		if cam.Sleeps() {
+			return fmt.Errorf("camera %q: sound_by = \"camera\" is for a wired camera", cam.Name)
+		}
+		if cam.SoundCooldown < 0 || cam.SoundCooldown > 86400 {
+			return fmt.Errorf("camera %q: sound_cooldown is %d; use 0 to 86400 seconds", cam.Name, cam.SoundCooldown)
+		}
+		if LightHoursDark(cam.SoundHours) {
+			if cam.Channel != 0 {
+				return fmt.Errorf("camera %q: sound_hours = \"dark\" needs the camera itself, not a recorder channel", cam.Name)
+			}
+		} else if cam.SoundHours != "" {
+			if _, _, err := ParseHours(cam.SoundHours); err != nil {
+				return fmt.Errorf("camera %q: sound_hours: %v", cam.Name, err)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("camera %q: sound_by is %q; use \"nvr\" or \"camera\"", cam.Name, cam.SoundBy)
+	}
 	switch cam.SoundControl {
 	case "", "camera":
 	case "frigate", "nvr":
