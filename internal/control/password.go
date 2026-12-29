@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/VoltTech21/reostream/internal/config"
 )
 
 // The page password, after the claim.
@@ -103,7 +105,7 @@ func (s *Server) servePasswordPage(w http.ResponseWriter, r *http.Request) {
 	page := passwordPage{Title: "Password", ConfigPath: s.opts.ConfigPath, MinLength: claimPasswordMinLength}
 	if raw, err := loadRawConfig(s.opts.ConfigPath); err == nil {
 		if cur, ok := currentControlPassword(raw); ok {
-			if name, isRef := strings.CutPrefix(cur, "$"); isRef {
+			if name, isRef := config.EnvRef(cur); isRef {
 				page.FromEnv, page.EnvVar = true, name
 			}
 		}
@@ -138,7 +140,7 @@ func (s *Server) serveApplyPassword(w http.ResponseWriter, r *http.Request) {
 	// Detaching from the variable is fine when it is chosen; it was only
 	// bad when it was silent.
 	if cur, ok := currentControlPassword(raw); ok {
-		if name, isRef := strings.CutPrefix(cur, "$"); isRef {
+		if name, isRef := config.EnvRef(cur); isRef {
 			page.FromEnv, page.EnvVar = true, name
 			if r.FormValue("detach") == "" {
 				page.Error = fmt.Sprintf("This install reads its password from the environment variable %s. Changing it here writes the new password into %s and the daemon stops reading %s -- so remove it from wherever this daemon is started, or the next deploy will look like it changed the password back. Tick the box to go ahead, or set %s where the daemon starts instead.", name, s.opts.ConfigPath, name, name)

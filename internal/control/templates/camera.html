@@ -528,13 +528,20 @@ function netConfirm(f) {
 <section>
 <div class="sec-head"><h2>Frigate</h2><span class="sec-where">in reostream</span></div>
 {{if .ONVIF.On}}
-<p class="hint">To let Frigate steer it over ONVIF, add this under the camera in Frigate's config, with your <code>[rtsp]</code> login:</p>
+{{if .ONVIF.Open}}<p class="hint">To let Frigate steer it over ONVIF, add this under the camera in Frigate's config. reostream's ONVIF takes any login, but Frigate still needs a <code>user</code> and <code>password</code> in the block, so keep these two lines as they are:</p>
+<pre class="mono">onvif:
+  host: {{.ONVIF.Host}}
+  port: {{.ONVIF.Port}}
+  user: frigate
+  password: frigate
+  profile: {{.Camera.Name}}</pre>
+{{else}}<p class="hint">To let Frigate steer it over ONVIF, add this under the camera in Frigate's config, with your <code>[rtsp]</code> login:</p>
 <pre class="mono">onvif:
   host: {{.ONVIF.Host}}
   port: {{.ONVIF.Port}}
   user: your rtsp username
   password: your rtsp password
-  profile: {{.Camera.Name}}</pre>
+  profile: {{.Camera.Name}}</pre>{{end}}
 <p class="hint"><code>profile</code> needs Frigate 0.18 or later; 0.17 always takes reostream's first PTZ camera.</p>
 {{if not .ONVIF.Known}}<p class="hint">Its pan, tilt and presets aren't read yet. {{if .ONVIF.Sleeps}}Use Show presets on its Live tab once (that wakes it){{else}}Open its Live tab once{{end}}, then restart Frigate.</p>
 {{else if .ONVIF.Autotrack}}<p class="hint">This camera can autotrack in Frigate as well: add <code>autotracking</code> to the <code>onvif</code> block.</p>

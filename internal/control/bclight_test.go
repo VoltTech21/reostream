@@ -154,7 +154,7 @@ func TestControlEntitiesHaveCommandTopics(t *testing.T) {
 // alert connection, so learns no object kinds).
 func TestLearnedControlsAreAnnouncedForEveryCamera(t *testing.T) {
 	cams := []config.Camera{{Name: "argus", UID: "X"}}
-	msgs := haLearnedMessages("reostream", "v", cams, map[string]map[string]bool{"argus": {"light": true, "siren": true}})
+	msgs := haLearnedMessages("reostream", "v", cams, map[string]map[string]bool{"argus": {"light": true, "siren": true}}, nil)
 	if len(msgs) != 2 || !strings.Contains(msgs[0].Topic, "/light/") || !strings.Contains(msgs[1].Topic, "/siren/") {
 		t.Fatalf("got %+v", msgs)
 	}

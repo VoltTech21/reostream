@@ -180,6 +180,10 @@ type Camera struct {
 	// to the sub stream.
 	HomeKitMain bool `toml:"homekit_main"`
 
+	// HomeKitOff leaves the camera out of the Home app while the others
+	// stay (D#75). Off unless set, so every wired camera is in by default.
+	HomeKitOff bool `toml:"homekit_off"`
+
 	// OneConnection runs all of the camera's streams over a single
 	// connection to it, the way an NVR's are, for a camera whose firmware
 	// allows only one at a time (#44: a D800 V2 on 3.1 reset every second
@@ -459,6 +463,27 @@ var validStreamNames = map[string]bool{
 //
 // This resolves [control]'s password too, which is right for the one
 // process that both dials cameras and listens on the control port.
+// EnvRef reports whether a config value names an environment variable: "$NAME"
+// does, and "$$..." is the escape for a value that really starts with "$"
+// (#80), so it does not.
+func EnvRef(v string) (name string, isRef bool) {
+	if strings.HasPrefix(v, "$$") {
+		return "", false
+	}
+	if name, ok := strings.CutPrefix(v, "$"); ok {
+		return name, true
+	}
+	return "", false
+}
+
+// Literal is a value that is not an EnvRef, as meant: "$$x" is "$x".
+func Literal(v string) string {
+	if strings.HasPrefix(v, "$$") {
+		return v[1:]
+	}
+	return v
+}
+
 func Load(path string) (*Config, error) {
 	var cfg Config
 	meta, err := toml.DecodeFile(path, &cfg)
@@ -486,10 +511,11 @@ func Load(path string) (*Config, error) {
 			{"username", &cfg.Cameras[i].Username},
 			{"password", &cfg.Cameras[i].Password},
 		} {
-			if !strings.HasPrefix(*f.v, "$") {
+			name, isRef := EnvRef(*f.v)
+			if !isRef {
+				*f.v = Literal(*f.v)
 				continue
 			}
-			name := strings.TrimPrefix(*f.v, "$")
 			val, ok := os.LookupEnv(name)
 			if !ok {
 				return nil, fmt.Errorf("config: %s: camera %q: %s: environment variable %s is not set", path, cam.Name, f.key, name)
@@ -506,10 +532,11 @@ func Load(path string) (*Config, error) {
 			{"username", &cfg.RTSP.Username},
 			{"password", &cfg.RTSP.Password},
 		} {
-			if !strings.HasPrefix(*f.v, "$") {
+			name, isRef := EnvRef(*f.v)
+			if !isRef {
+				*f.v = Literal(*f.v)
 				continue
 			}
-			name := strings.TrimPrefix(*f.v, "$")
 			val, ok := os.LookupEnv(name)
 			if !ok {
 				return nil, fmt.Errorf("config: %s: rtsp: %s: environment variable %s is not set", path, f.key, name)
@@ -526,10 +553,11 @@ func Load(path string) (*Config, error) {
 			{"mqtt_user", &cfg.Events.MQTTUser},
 			{"mqtt_password", &cfg.Events.MQTTPassword},
 		} {
-			if !strings.HasPrefix(*f.v, "$") {
+			name, isRef := EnvRef(*f.v)
+			if !isRef {
+				*f.v = Literal(*f.v)
 				continue
 			}
-			name := strings.TrimPrefix(*f.v, "$")
 			val, ok := os.LookupEnv(name)
 			if !ok {
 				return nil, fmt.Errorf("config: %s: events: %s: environment variable %s is not set", path, f.key, name)
@@ -538,13 +566,16 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	if cfg.Control != nil && strings.HasPrefix(cfg.Control.Password, "$") {
-		name := strings.TrimPrefix(cfg.Control.Password, "$")
-		val, ok := os.LookupEnv(name)
-		if !ok {
-			return nil, fmt.Errorf("config: %s: control: environment variable %s is not set", path, name)
+	if cfg.Control != nil {
+		if name, isRef := EnvRef(cfg.Control.Password); isRef {
+			val, ok := os.LookupEnv(name)
+			if !ok {
+				return nil, fmt.Errorf("config: %s: control: environment variable %s is not set", path, name)
+			}
+			cfg.Control.Password = val
+		} else {
+			cfg.Control.Password = Literal(cfg.Control.Password)
 		}
-		cfg.Control.Password = val
 	}
 
 	if err := cfg.Validate(); err != nil {

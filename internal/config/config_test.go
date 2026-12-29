@@ -588,3 +588,78 @@ func TestParseHours(t *testing.T) {
 		}
 	}
 }
+
+// #80: a value that really starts with "$" is written "$$...", and every
+// field that takes "$NAME" reads the escape the same way.
+func TestDoubleDollarIsALiteralDollar(t *testing.T) {
+	t.Setenv("PASS", "from-env")
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(`listen = "127.0.0.1:0"
+
+[rtsp]
+username = "$$user"
+password = "$PASS"
+
+[events]
+mqtt = "127.0.0.1:1883"
+mqtt_user = "$$mq"
+mqtt_password = "$$$PASS"
+
+[control]
+listen = "127.0.0.1:0"
+password = "$$control-password"
+
+[[camera]]
+name = "a"
+address = "192.0.2.1"
+username = "admin"
+password = "$$abc"
+streams = ["main"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string][2]string{
+		"camera password": {c.Cameras[0].Password, "$abc"},
+		"rtsp username":   {c.RTSP.Username, "$user"},
+		"rtsp password":   {c.RTSP.Password, "from-env"},
+		"mqtt user":       {c.Events.MQTTUser, "$mq"},
+		"mqtt password":   {c.Events.MQTTPassword, "$$PASS"},
+		"control":         {c.Control.Password, "$control-password"},
+	} {
+		if got[0] != got[1] {
+			t.Errorf("%s = %q, want %q", name, got[0], got[1])
+		}
+	}
+	raw, err := LoadRaw(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.Cameras[0].Password != "$$abc" {
+		t.Errorf("LoadRaw must keep the escape as written, got %q", raw.Cameras[0].Password)
+	}
+}
+
+func TestEnvRefAndLiteral(t *testing.T) {
+	for _, c := range []struct {
+		in, name, lit string
+		ref           bool
+	}{
+		{"$NAME", "NAME", "", true},
+		{"$$abc", "", "$abc", false},
+		{"plain", "", "plain", false},
+		{"$", "", "", true},
+		{"$$", "", "$", false},
+	} {
+		name, ref := EnvRef(c.in)
+		if ref != c.ref || name != c.name {
+			t.Errorf("EnvRef(%q) = %q, %v", c.in, name, ref)
+		}
+		if !ref && Literal(c.in) != c.lit {
+			t.Errorf("Literal(%q) = %q, want %q", c.in, Literal(c.in), c.lit)
+		}
+	}
+}

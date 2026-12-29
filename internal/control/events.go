@@ -79,6 +79,9 @@ type eventRelay struct {
 	// kinds. It outlives the relay being replaced, so a config change
 	// keeps them announced. See learn.
 	learned map[string]map[string]bool
+	// presets is each PTZ camera's preset names, the options of its
+	// preset select (#76). Kept like learned.
+	presets map[string][]string
 
 	// listen is an in-process reader of every change, HomeKit's motion
 	// sensors. It keeps the relay, and so the cameras' alert connections,
@@ -321,7 +324,7 @@ func (s *Server) syncRelay() {
 		return
 	}
 	if len(discovery) > 0 {
-		discovery = append(discovery, haLearnedMessages(prefix, buildVersion(), cfg.Cameras, s.relay.learned)...)
+		discovery = append(discovery, haLearnedMessages(prefix, buildVersion(), cfg.Cameras, s.relay.learned, s.relay.presets)...)
 	}
 	if s.relay.cancel != nil {
 		s.relay.cancel()

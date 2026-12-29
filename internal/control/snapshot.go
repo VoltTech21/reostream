@@ -87,49 +87,16 @@ func (s *Server) serveSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lock := snapLock(cam.Name)
-	lock.Lock()
-	defer lock.Unlock()
-	if r.Context().Err() != nil {
-		// Gave up while another snap of this camera was in flight.
-		return
-	}
-
-	start := time.Now()
-	// No deadline here, so s.dial applies its own: a wired camera answers a
-	// login in well under a second, a battery camera may first have to
-	// wake, and that function already knows the difference.
-	conn, err := s.dial(r.Context(), cam)
-	if err != nil {
-		code, msg := snapDialError(cam, err)
-		log.Printf("control: %s: snapshot: %v", cam.Name, err)
+	img, code, msg := s.takeStill(r.Context(), cam, stream)
+	if code != 0 {
 		if code == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", strconv.Itoa(int(silentFor.Seconds())))
 		}
-		http.Error(w, msg, code)
+		if code > 0 {
+			http.Error(w, msg, code)
+		}
 		return
 	}
-	defer conn.Close()
-
-	ctx, cancel := context.WithTimeout(r.Context(), snapWait)
-	defer cancel()
-	img, file, err := baichuan.TakeSnap(ctx, conn, stream)
-	if err != nil {
-		code, msg := snapError(cam, stream, err)
-		log.Printf("control: %s: snapshot %s: %v", cam.Name, stream, err)
-		http.Error(w, msg, code)
-		return
-	}
-	if !bytes.HasPrefix(img, jpegMagic) {
-		// Never seen, and not guessed at either: labelling it a JPEG would
-		// hand a script a file that fails somewhere further away.
-		log.Printf("control: %s: snapshot %s: %d bytes that are not a JPEG (%s)", cam.Name, stream, len(img), file)
-		http.Error(w, fmt.Sprintf("%s sent %d bytes for its %s still that are not a JPEG", cam.Name, len(img), stream), http.StatusBadGateway)
-		return
-	}
-	took := time.Since(start).Round(10 * time.Millisecond)
-	log.Printf("control: %s: snapshot %s, %d bytes in %v (%s)", cam.Name, stream, len(img), took, file)
-
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Content-Length", strconv.Itoa(len(img)))
 	// Every request is a new picture; nothing in between may keep one.
@@ -196,4 +163,48 @@ func (s *Server) Snap(ctx context.Context, name, stream string) ([]byte, error) 
 		return nil, fmt.Errorf("%s sent %d bytes for its %s still that are not a JPEG", cam.Name, len(img), stream)
 	}
 	return img, nil
+}
+
+// takeStill asks cam for a JPEG from stream (main or sub), one snap per
+// camera at a time. code is 0 with the picture; otherwise the HTTP status
+// and message to answer with, or -1 when the caller gave up while waiting
+// its turn and nothing should be written.
+func (s *Server) takeStill(ctx context.Context, cam Camera, stream string) (img []byte, code int, msg string) {
+	lock := snapLock(cam.Name)
+	lock.Lock()
+	defer lock.Unlock()
+	if ctx.Err() != nil {
+		// Gave up while another snap of this camera was in flight.
+		return nil, -1, ""
+	}
+
+	start := time.Now()
+	// No deadline here, so s.dial applies its own: a wired camera answers a
+	// login in well under a second, a battery camera may first have to
+	// wake, and that function already knows the difference.
+	conn, err := s.dial(ctx, cam)
+	if err != nil {
+		code, msg := snapDialError(cam, err)
+		log.Printf("control: %s: snapshot: %v", cam.Name, err)
+		return nil, code, msg
+	}
+	defer conn.Close()
+
+	sctx, cancel := context.WithTimeout(ctx, snapWait)
+	defer cancel()
+	img, file, err := baichuan.TakeSnap(sctx, conn, stream)
+	if err != nil {
+		code, msg := snapError(cam, stream, err)
+		log.Printf("control: %s: snapshot %s: %v", cam.Name, stream, err)
+		return nil, code, msg
+	}
+	if !bytes.HasPrefix(img, jpegMagic) {
+		// Never seen, and not guessed at either: labelling it a JPEG would
+		// hand a script a file that fails somewhere further away.
+		log.Printf("control: %s: snapshot %s: %d bytes that are not a JPEG (%s)", cam.Name, stream, len(img), file)
+		return nil, http.StatusBadGateway, fmt.Sprintf("%s sent %d bytes for its %s still that are not a JPEG", cam.Name, len(img), stream)
+	}
+	took := time.Since(start).Round(10 * time.Millisecond)
+	log.Printf("control: %s: snapshot %s, %d bytes in %v (%s)", cam.Name, stream, len(img), took, file)
+	return img, 0, ""
 }

@@ -537,6 +537,12 @@ func startup(configFlag, dataDir, listenOverride, rtspListenOverride, controlLis
 			framesSrv.ServeHTTP(w, r)
 			return
 		}
+		// A still asks the camera (and wakes a battery camera), so it is
+		// only offered behind the [rtsp] login (#77).
+		if control.HandlesStill(r) {
+			control.StreamStill(ctl, streamLogin).ServeHTTP(w, r)
+			return
+		}
 		streamHandler.ServeHTTP(w, r)
 	}), streamUser, streamPass)}
 

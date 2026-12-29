@@ -169,6 +169,7 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 		cam.RecordTalk = existing.RecordTalk
 		cam.OneConnection = existing.OneConnection
 		cam.HomeKitMain = existing.HomeKitMain
+		cam.HomeKitOff = existing.HomeKitOff
 		cam.LightFollows = existing.LightFollows
 		cam.LightLabels = existing.LightLabels
 		cam.LightZones = existing.LightZones
@@ -403,6 +404,9 @@ func cameraBlockText(cam config.Camera) string {
 	}
 	if cam.HomeKitMain {
 		b.WriteString("homekit_main = true\n")
+	}
+	if cam.HomeKitOff {
+		b.WriteString("homekit_off = true\n")
 	}
 	if cam.LightFollows != "" {
 		fmt.Fprintf(&b, "light_follows = %q\n", cam.LightFollows)

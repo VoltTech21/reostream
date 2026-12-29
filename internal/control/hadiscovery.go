@@ -40,6 +40,8 @@ type haEntity struct {
 	deviceClass string
 	unit        string
 	diagnostic  bool
+	// options are a select's choices: a camera's preset names (#76).
+	options []string
 }
 
 // haControls are the entities that drive the camera rather than report it:
@@ -53,10 +55,21 @@ var haControls = map[string]haEntity{
 	"light":              {component: "light", object: "light", name: "Floodlight"},
 	"siren":              {component: "button", object: "siren", name: "Sound siren"},
 	"siren_on_detection": {component: "switch", object: "siren_on_detection", name: "Siren on detection"},
+	// Pan, tilt and zoom (#76), for a camera whose Support block says
+	// PTZ: a press moves one step (ptzStep) and stops; see haptz.go.
+	"ptz_left":     {component: "button", object: "ptz_left", name: "PTZ left"},
+	"ptz_right":    {component: "button", object: "ptz_right", name: "PTZ right"},
+	"ptz_up":       {component: "button", object: "ptz_up", name: "PTZ up"},
+	"ptz_down":     {component: "button", object: "ptz_down", name: "PTZ down"},
+	"ptz_zoom_in":  {component: "button", object: "ptz_zoom_in", name: "PTZ zoom in"},
+	"ptz_zoom_out": {component: "button", object: "ptz_zoom_out", name: "PTZ zoom out"},
+	"ptz_stop":     {component: "button", object: "ptz_stop", name: "PTZ stop"},
+	"ptz_preset":   {component: "select", object: "ptz_preset", name: "PTZ preset"},
 }
 
 // haControlKinds is haControls in a fixed order.
-var haControlKinds = []string{"light", "siren", "siren_on_detection"}
+var haControlKinds = []string{"light", "siren", "siren_on_detection",
+	"ptz_left", "ptz_right", "ptz_up", "ptz_down", "ptz_zoom_in", "ptz_zoom_out", "ptz_stop", "ptz_preset"}
 
 // haKind finds a learned or control kind.
 func haKind(kind string) (haEntity, bool) {
@@ -185,13 +198,22 @@ func haInitialStates(prefix string, cams []config.Camera) []discoveryMessage {
 
 // haLearnedMessages builds the documents for the learned kinds of each
 // camera still in cams that can learn them. learned is camera -> kinds.
-func haLearnedMessages(prefix, version string, cams []config.Camera, learned map[string]map[string]bool) []discoveryMessage {
+// presets is each camera's preset names, the select's options; a select
+// with none is left out until learnControls has them.
+func haLearnedMessages(prefix, version string, cams []config.Camera, learned map[string]map[string]bool, presets map[string][]string) []discoveryMessage {
 	var out []discoveryMessage
 	for _, c := range cams {
 		for _, kind := range haControlKinds {
-			if learned[c.Name][kind] {
-				out = append(out, haEntityMessage(prefix, version, c.Name, haControls[kind]))
+			if !learned[c.Name][kind] {
+				continue
 			}
+			e := haControls[kind]
+			if e.component == "select" {
+				if e.options = presets[c.Name]; len(e.options) == 0 {
+					continue
+				}
+			}
+			out = append(out, haEntityMessage(prefix, version, c.Name, e))
 		}
 		if !haLearns(c) {
 			continue
@@ -239,6 +261,9 @@ func haEntityMessage(prefix, version, camera string, e haEntity) discoveryMessag
 		delete(doc, "state_topic")
 		doc["command_topic"] = haCommandTopic(prefix, camera, e.object)
 		doc["payload_press"] = "PRESS"
+	case "select":
+		doc["command_topic"] = haCommandTopic(prefix, camera, e.object)
+		doc["options"] = e.options
 	}
 	if e.unit != "" {
 		doc["unit_of_measurement"] = e.unit
@@ -273,6 +298,11 @@ func (r *eventRelay) learn(prefix, version, camera, kind string) (discoveryMessa
 	if r.learned[camera] == nil {
 		r.learned[camera] = map[string]bool{}
 	}
+	if e.component == "select" {
+		if e.options = r.presets[camera]; len(e.options) == 0 {
+			return discoveryMessage{}, false
+		}
+	}
 	r.learned[camera][kind] = true
 	m := haEntityMessage(prefix, version, camera, e)
 	if r.discovered == nil {
@@ -280,6 +310,28 @@ func (r *eventRelay) learn(prefix, version, camera, kind string) (discoveryMessa
 	}
 	r.discovered[m.Topic] = true
 	return m, true
+}
+
+// learnPresets keeps camera's preset names, the options of its PTZ preset
+// select, and returns the select's document when it is announced and its
+// options changed, to publish again. An announced select is not dropped
+// when its presets go: Home Assistant would lose the entity's history.
+func (r *eventRelay) learnPresets(prefix, version, camera string, names []string) (discoveryMessage, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(names) == 0 || slices.Equal(r.presets[camera], names) {
+		return discoveryMessage{}, false
+	}
+	if r.presets == nil {
+		r.presets = map[string][]string{}
+	}
+	r.presets[camera] = slices.Clone(names)
+	if !r.learned[camera]["ptz_preset"] {
+		return discoveryMessage{}, false
+	}
+	e := haControls["ptz_preset"]
+	e.options = r.presets[camera]
+	return haEntityMessage(prefix, version, camera, e), true
 }
 
 // staleDiscovery lists the topics in was that are not in now: entities of a
@@ -367,7 +419,7 @@ func (s *Server) startDiscovery(ctx context.Context, mq *mqtt.Client, ev config.
 		}
 		if strings.EqualFold(strings.TrimSpace(string(payload)), "online") {
 			s.relay.mu.Lock()
-			all := append(haDiscoveryMessages(prefix, version, cams), haLearnedMessages(prefix, version, cams, s.relay.learned)...)
+			all := append(haDiscoveryMessages(prefix, version, cams), haLearnedMessages(prefix, version, cams, s.relay.learned, s.relay.presets)...)
 			s.relay.mu.Unlock()
 			go announce(ctx, mq, all, 30*time.Second)
 		}
