@@ -468,3 +468,48 @@ func TestPoolSharesOneConnectionForACameraThatAllowsOne(t *testing.T) {
 	}
 	conn.Close()
 }
+
+// The settings page on a camera that allows one connection asks its
+// questions on the connection the streams already hold: a second login is
+// reset by the camera (#44, D800 V2), so every setting was refused.
+func TestPoolLendsAOneConnectionCamerasConnectionForSettings(t *testing.T) {
+	cam := fakenvr.New(t, h265Capture(t))
+	cam.AsCamera = true
+	p := baichuan.NewPool()
+	opts := baichuan.Options{Username: "admin", OneConnection: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if conn, err := p.Borrow(ctx, cam.Addr(), opts); err != baichuan.ErrNothingToBorrow || conn != nil {
+		t.Fatalf("with nothing streaming: conn %v err %v, want ErrNothingToBorrow so the page dials as before", conn != nil, err)
+	}
+
+	sub, conn, err := p.Open(ctx, cam.Addr(), opts, 0, baichuan.StreamMain)
+	if err != nil || conn != nil {
+		t.Fatalf("open: conn %v err %v", conn != nil, err)
+	}
+	t.Cleanup(func() { sub.Close() })
+	frames(t, sub, 0, baichuan.StreamMain, 3)
+
+	for i := 0; i < 2; i++ {
+		lent, err := p.Borrow(ctx, cam.Addr(), opts)
+		if err != nil {
+			t.Fatalf("borrow %d: %v", i, err)
+		}
+		if _, err := baichuan.GetSupport(ctx, lent); err != nil {
+			t.Fatalf("borrow %d: support read on the lent connection: %v", i, err)
+		}
+		lent.Close()
+	}
+	// Closing what was lent leaves the stream running on the connection.
+	frames(t, sub, 0, baichuan.StreamMain, 3)
+	if got := cam.Accepts(); got != 1 {
+		t.Fatalf("%d connections to the camera, want 1", got)
+	}
+
+	plain := fakenvr.New(t, h265Capture(t))
+	plain.AsCamera = true
+	if conn, err := p.Borrow(ctx, plain.Addr(), baichuan.Options{Username: "admin"}); err != baichuan.ErrNothingToBorrow || conn != nil {
+		t.Fatalf("without one_connection: conn %v err %v, want ErrNothingToBorrow", conn != nil, err)
+	}
+}

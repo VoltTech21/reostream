@@ -195,6 +195,10 @@ type Group struct {
 	// set for Lights and IR, where every field is an emitter. Asking first
 	// says nothing about the stream: it does not change the save dot.
 	ConfirmReason string
+	// ConfirmOnly limits ConfirmReason to a write of this value, for a
+	// switch whose risk is one way: turning the siren off, or P2P on, asks
+	// nothing. Empty asks before every write.
+	ConfirmOnly string
 	// InterruptsStream tags the heading of a group whose write makes the
 	// camera rebuild its pipeline. Blurb is the one plain line under it.
 	InterruptsStream bool
@@ -595,6 +599,7 @@ func curatedGroups() []Group {
 			Optional:      true,
 			Blocks:        []string{"audio task get"},
 			ConfirmReason: "The siren sounds out loud on every detection while this is on.",
+			ConfirmOnly:   "1",
 			Fields: []Field{
 				{Label: "Sound the siren on detection", XPath: "AudioTask/enable", Kind: "toggle", Slug: "siren-enable"},
 			},
@@ -618,6 +623,7 @@ func curatedGroups() []Group {
 			Blocks:        []string{"get ptop"},
 			Optional:      true,
 			ConfirmReason: "Turning Reolink P2P off stops the Reolink app reaching this camera by its UID, including from outside your network.",
+			ConfirmOnly:   "0",
 			Fields: []Field{
 				{Label: "Reolink P2P (UID access)", XPath: "PTOP/enable", Kind: "toggle", Slug: "net-p2p", Help: "How the Reolink app reaches the camera without its IP address. reostream does not need it."},
 			},

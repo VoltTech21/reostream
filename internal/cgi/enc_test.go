@@ -210,3 +210,12 @@ func TestStringListTakesABareString(t *testing.T) {
 		t.Fatalf("got vType %v profile %v", j.VType, j.Profile)
 	}
 }
+
+func TestGOPChoicesListsTheCamerasRange(t *testing.T) {
+	if got := (EncStreamOptions{GOPMin: 1, GOPMax: 4}).GOPChoices(); len(got) != 4 || got[0] != 1 || got[3] != 4 {
+		t.Fatalf("1 to 4: %v", got)
+	}
+	if got := (EncStreamOptions{}).GOPChoices(); len(got) != 0 {
+		t.Fatalf("no range reported: %v", got)
+	}
+}

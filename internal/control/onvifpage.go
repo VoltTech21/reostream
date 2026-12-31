@@ -17,6 +17,11 @@ type onvifView struct {
 	Known, Autotrack bool
 	// Sleeps is a battery camera, whose Live tab leaves presets unread.
 	Sleeps bool
+	// Open is [onvif] taking any login (allow_no_password, no [rtsp]
+	// login). Frigate still needs a user and password in its block: without
+	// them its ONVIF library fails before asking anything, with "bad
+	// argument type: NoneType(None)" (#79). So the block shows placeholders.
+	Open bool
 }
 
 func (s *Server) onvifViewFor(r *http.Request, cam Camera) onvifView {
@@ -24,7 +29,7 @@ func (s *Server) onvifViewFor(r *http.Request, cam Camera) onvifView {
 	if err != nil || cfg.ONVIF == nil {
 		return onvifView{}
 	}
-	v := onvifView{On: true, Host: pageHost(r), Port: "8563", Sleeps: cam.Sleeps()}
+	v := onvifView{On: true, Host: pageHost(r), Port: "8563", Sleeps: cam.Sleeps(), Open: cfg.ONVIFOpen()}
 	if _, p, err := net.SplitHostPort(cfg.ONVIF.ListenAddr()); err == nil {
 		v.Port = p
 	}

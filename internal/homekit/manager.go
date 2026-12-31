@@ -110,7 +110,7 @@ func managerKey(cfg *config.Config) string {
 	}
 	var cams []cam
 	for _, c := range cfg.Cameras {
-		if !c.Sleeps() {
+		if inHomeKit(c) {
 			cams = append(cams, cam{c.Name, strings.Join(liveStreams(c), ","), reportsMotion(c)})
 		}
 	}
@@ -119,6 +119,12 @@ func managerKey(cfg *config.Config) string {
 		Cams []cam
 	}{*cfg.HomeKit, cams})
 	return string(b)
+}
+
+// inHomeKit is a camera the bridge shows: a wired one, not set to homekit_off.
+// A battery camera is left out, so the Home app never wakes it.
+func inHomeKit(c config.Camera) bool {
+	return !c.Sleeps() && !c.HomeKitOff
 }
 
 // reportsMotion is a camera whose motion reaches the alert relay: a wired
@@ -158,7 +164,7 @@ func (m *Manager) start() error {
 	streams := map[string][]string{}
 	var cams []Camera
 	for _, c := range m.cfg.Cameras {
-		if c.Sleeps() {
+		if !inHomeKit(c) {
 			continue
 		}
 		has, known := m.speakers[c.Name]

@@ -137,7 +137,7 @@ func TestTheHomeKitPageSetsMainStreamPerCamera(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	s.serveHomeKitPage(w, httptest.NewRequest(http.MethodGet, "/settings/homekit", nil))
-	if body := w.Body.String(); !strings.Contains(body, `name="main" value="shed" checked`) || strings.Contains(body, `value="door" checked`) {
+	if body := w.Body.String(); !strings.Contains(body, `name="main" value="shed" checked`) || strings.Contains(body, `name="main" value="door" checked`) {
 		t.Fatalf("the list does not show homekit_main:\n%s", body)
 	}
 
@@ -159,5 +159,57 @@ func TestTheHomeKitPageSetsMainStreamPerCamera(t *testing.T) {
 		if c.HomeKitMain {
 			t.Fatalf("%s still has homekit_main after unticking", c.Name)
 		}
+	}
+}
+
+// D#75: the page leaves a camera out of the Home app with homekit_off, and
+// keeps its main stream choice; a form with no show boxes changes neither.
+func TestTheHomeKitPageLeavesACameraOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cams := ""
+	for i, n := range []string{"door", "yard"} {
+		cams += "\n[[camera]]\nname = \"" + n + "\"\naddress = \"192.0.2." + string(rune('1'+i)) + "\"\nusername = \"admin\"\nstreams = [\"main\", \"sub\"]\n"
+	}
+	cams += "homekit_main = true\n" // yard
+	os.WriteFile(path, []byte("listen = \"0.0.0.0:8560\"\n\n[control]\nlisten = \"0.0.0.0:8562\"\nallow_no_password = true\n\n[homekit]\n"+cams), 0o600)
+	s := newTestServer(t, noCamera(Options{ConfigPath: path, AllowNoPassword: true}))
+	s.SetHomeKit(&fakeHomeKit{})
+	t.Cleanup(func() {
+		s.SetAlertListener(nil)
+		s.syncRelay()
+	})
+	off := func() map[string][2]bool {
+		cfg, err := config.LoadRaw(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string][2]bool{}
+		for _, c := range cfg.Cameras {
+			m[c.Name] = [2]bool{c.HomeKitOff, c.HomeKitMain}
+		}
+		return m
+	}
+
+	postHomeKit(s, "/settings/homekit/cameras", "shows=1&cam=door&cam=yard&show=door&main=yard")
+	if got := off(); got["door"] != [2]bool{false, false} || got["yard"] != [2]bool{true, true} {
+		t.Fatalf("after hiding yard: %v (want yard off, keeping main)", got)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), "homekit_off = true") {
+		t.Fatalf("config does not say homekit_off:\n%s", b)
+	}
+	w := httptest.NewRecorder()
+	s.serveHomeKitPage(w, httptest.NewRequest(http.MethodGet, "/settings/homekit", nil))
+	if body := w.Body.String(); !strings.Contains(body, `name="show" value="door" checked`) || strings.Contains(body, `name="show" value="yard" checked`) {
+		t.Fatalf("the list does not show which cameras are in:\n%s", body)
+	}
+
+	postHomeKit(s, "/settings/homekit/cameras", "cam=door&cam=yard&main=yard")
+	if got := off(); !got["yard"][0] {
+		t.Fatalf("a form without show boxes brought yard back: %v", got)
+	}
+	postHomeKit(s, "/settings/homekit/cameras", "shows=1&cam=door&cam=yard&show=door&show=yard&main=yard")
+	if got := off(); got["yard"] != [2]bool{false, true} {
+		t.Fatalf("after showing yard again: %v", got)
 	}
 }

@@ -252,3 +252,34 @@ func TestHomeKitMainPutsTheMainStreamFirst(t *testing.T) {
 		t.Fatalf("no main stream: %v", got)
 	}
 }
+
+// D#75: a camera set to homekit_off is left off the bridge while the others
+// stay, and turning it back on rebuilds the bridge with it.
+func TestHomeKitOffLeavesTheCameraOffTheBridge(t *testing.T) {
+	m := NewManager(ManagerOptions{Dir: t.TempDir()})
+	defer m.Stop()
+	cfg := &config.Config{
+		HomeKit: &config.HomeKitConfig{Name: "off test", Port: freePort(t)},
+		Cameras: []config.Camera{
+			{Name: "door", Streams: []string{"main", "sub"}},
+			{Name: "yard", Streams: []string{"main", "sub"}, HomeKitOff: true},
+		},
+	}
+	if err := m.Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.Status(); len(st.Cameras) != 1 || st.Cameras[0] != "door" {
+		t.Fatalf("with yard off: %v", st.Cameras)
+	}
+	on := *cfg
+	on.Cameras = []config.Camera{cfg.Cameras[0], {Name: "yard", Streams: []string{"main", "sub"}}}
+	if managerKey(&on) == managerKey(cfg) {
+		t.Fatal("turning yard back on does not rebuild the bridge")
+	}
+	if err := m.Apply(&on); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.Status(); len(st.Cameras) != 2 {
+		t.Fatalf("with yard back on: %v", st.Cameras)
+	}
+}

@@ -80,6 +80,7 @@ type homeKitCamera struct {
 	HasMain bool // runs a main stream, so there is a choice
 	HasSub  bool
 	Main    bool // homekit_main
+	Off     bool // homekit_off
 }
 
 func (s *Server) serveHomeKitPage(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +93,7 @@ func (s *Server) serveHomeKitPage(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			page.Cameras = append(page.Cameras, homeKitCamera{
-				Name: c.Name, Main: c.HomeKitMain,
+				Name: c.Name, Main: c.HomeKitMain, Off: c.HomeKitOff,
 				HasMain: slices.Contains(c.Streams, "main"), HasSub: slices.Contains(c.Streams, "sub"),
 			})
 		}
@@ -151,12 +152,13 @@ func (s *Server) saveHomeKitPage(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/settings/homekit", http.StatusSeeOther)
 }
 
-// saveHomeKitCameras sets each listed camera's homekit_main from its box.
-// The form lists every camera it showed in "cam", so one left unticked is
-// turned off and one added since the page loaded is left alone.
+// saveHomeKitCameras sets each listed camera's homekit_off and homekit_main
+// from its boxes. The form lists every camera it showed in "cam", so one
+// left unticked is turned off and one added since the page loaded is left
+// alone.
 func (s *Server) saveHomeKitCameras(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
-	shown, main := r.Form["cam"], r.Form["main"]
+	shown, main, show := r.Form["cam"], r.Form["main"], r.Form["show"]
 	text, err := loadRawConfig(s.opts.ConfigPath)
 	var cfg *config.Config
 	if err == nil {
@@ -168,11 +170,19 @@ func (s *Server) saveHomeKitCameras(w http.ResponseWriter, r *http.Request) {
 			if !slices.Contains(shown, cam.Name) {
 				continue
 			}
-			want := slices.Contains(main, cam.Name)
-			if cam.HomeKitMain == want {
+			// A form from before the show boxes (a page left open across an
+			// update) sends no "shows", and must not hide every camera.
+			wantOff, wantMain := cam.HomeKitOff, cam.HomeKitMain
+			if r.FormValue("shows") == "1" {
+				wantOff = !slices.Contains(show, cam.Name)
+			}
+			if slices.Contains(cam.Streams, "main") && slices.Contains(cam.Streams, "sub") {
+				wantMain = slices.Contains(main, cam.Name) // otherwise its box is disabled and never sent
+			}
+			if cam.HomeKitMain == wantMain && cam.HomeKitOff == wantOff {
 				continue
 			}
-			cam.HomeKitMain = want
+			cam.HomeKitMain, cam.HomeKitOff = wantMain, wantOff
 			if text, err = upsertCameraBlock(text, cam); err != nil {
 				break
 			}

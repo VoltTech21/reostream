@@ -169,6 +169,7 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 		cam.RecordTalk = existing.RecordTalk
 		cam.OneConnection = existing.OneConnection
 		cam.HomeKitMain = existing.HomeKitMain
+		cam.HomeKitOff = existing.HomeKitOff
 		cam.LightFollows = existing.LightFollows
 		cam.LightLabels = existing.LightLabels
 		cam.LightZones = existing.LightZones
@@ -181,6 +182,10 @@ func applyCameraForm(cfg *config.Config, form url.Values) error {
 		cam.SoundHours = existing.SoundHours
 		cam.SoundCooldown = existing.SoundCooldown
 		cam.SoundControl = existing.SoundControl
+		cam.SoundBy = existing.SoundBy
+		cam.SoundClips = existing.SoundClips
+		cam.SoundOrder = existing.SoundOrder
+		cam.SoundAfter = existing.SoundAfter
 		cam.ReplyOnPress = existing.ReplyOnPress
 		cam.ReplyWait = existing.ReplyWait
 		cfg.Cameras[i] = cam
@@ -400,6 +405,9 @@ func cameraBlockText(cam config.Camera) string {
 	if cam.HomeKitMain {
 		b.WriteString("homekit_main = true\n")
 	}
+	if cam.HomeKitOff {
+		b.WriteString("homekit_off = true\n")
+	}
 	if cam.LightFollows != "" {
 		fmt.Fprintf(&b, "light_follows = %q\n", cam.LightFollows)
 	}
@@ -427,6 +435,16 @@ func cameraBlockText(cam config.Camera) string {
 	}
 	if cam.SoundControl != "" {
 		fmt.Fprintf(&b, "sound_control = %q\n", cam.SoundControl)
+	}
+	if cam.SoundBy != "" {
+		fmt.Fprintf(&b, "sound_by = %q\n", cam.SoundBy)
+	}
+	writeList("sound_clips", cam.SoundClips)
+	if cam.SoundOrder != "" {
+		fmt.Fprintf(&b, "sound_order = %q\n", cam.SoundOrder)
+	}
+	if cam.SoundAfter != 0 {
+		fmt.Fprintf(&b, "sound_after = %d\n", cam.SoundAfter)
 	}
 	writeList("also_mark", cam.AlsoMark)
 	if cam.MarkBy != "" {

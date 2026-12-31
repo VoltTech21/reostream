@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/VoltTech21/reostream/internal/config"
@@ -23,10 +24,17 @@ import (
 // off when the NVR takes it and on when the camera does.
 
 type soundControlView struct {
-	Frigate  bool
-	Rule     ruleView
-	Cooldown int
-	Summary  string
+	Frigate bool
+	// By is "camera" (its own siren), "self" (the clips, on the camera's
+	// own detection) or "nvr".
+	By         string
+	SelfLabels []labelChoice
+	Clips      []labelChoice
+	Order      string
+	After      int
+	Rule       ruleView
+	Cooldown   int
+	Summary    string
 	// ClipSeconds is the saved clip's length, 0 when there is none.
 	ClipSeconds float64
 }
@@ -43,7 +51,31 @@ func (s *Server) soundControlFor(name string) (soundControlView, bool) {
 	if !ok || cam.Sleeps() {
 		return soundControlView{}, false
 	}
-	v := soundControlView{Frigate: cam.FrigateSound(), Cooldown: cam.SoundCooldown}
+	v := soundControlView{Frigate: cam.FrigateSound(), Cooldown: cam.SoundCooldown, Order: cam.SoundOrder, After: cam.SoundAfter, By: "camera"}
+	switch {
+	case cam.CameraSound():
+		v.By = "self"
+	case v.Frigate:
+		v.By = "nvr"
+	}
+	if v.Order == "" {
+		v.Order = "rotate"
+	}
+	labels := cam.SoundLabels
+	if len(labels) == 0 {
+		labels = []string{"person"}
+	}
+	for _, l := range []struct{ name, value string }{{"person", "person"}, {"vehicle", "car"}, {"animal", "animal"}, {"package", "package"}} {
+		v.SelfLabels = append(v.SelfLabels, labelChoice{Name: l.name, Value: l.value, Checked: slices.Contains(labels, l.value)})
+	}
+	clips := cam.SoundClips
+	if len(clips) == 0 {
+		clips = []string{config.SoundClip}
+	}
+	v.Clips = append(v.Clips, labelChoice{Name: "the clip", Value: config.SoundClip, Checked: slices.Contains(clips, config.SoundClip)})
+	for _, rep := range s.replies(name) {
+		v.Clips = append(v.Clips, labelChoice{Name: rep.Name, Value: rep.Name, Checked: slices.Contains(clips, rep.Name)})
+	}
 	fcams := s.nvrCameras(cfg.Events)
 	follows, hours := cam.SoundFollows, cam.SoundHours
 	if follows == "" {
@@ -52,7 +84,7 @@ func (s *Server) soundControlFor(name string) (soundControlView, bool) {
 	v.Rule = newRuleView(fcams, follows, cam.SoundLabels, cam.SoundZones, hours, false)
 	v.Rule.For = "Plays for"
 	v.Rule.setNVR(cfg.Events, cam.SoundLabels, cam.SoundFollows == "")
-	if v.Frigate {
+	if v.By != "camera" {
 		if rules := soundRules([]config.Camera{cam}); len(rules) == 1 {
 			v.Summary = describeSoundRule(rules[0])
 		}
@@ -184,22 +216,55 @@ func (s *Server) serveSoundControl(w http.ResponseWriter, r *http.Request) {
 	}
 	var sirenOn bool
 	cam, note, err := s.editCamera(name, func(cam *config.Camera) error {
+		play := func() error {
+			cd, err := formSeconds(r.FormValue("cooldown"), "cooldown")
+			if err != nil {
+				return err
+			}
+			after, err := formSeconds(r.FormValue("after"), "keep playing")
+			if err != nil {
+				return err
+			}
+			clips := r.Form["clips"]
+			if slices.Equal(clips, []string{config.SoundClip}) {
+				clips = nil
+			}
+			order := r.FormValue("order")
+			if order == "rotate" {
+				order = ""
+			}
+			cam.SoundCooldown, cam.SoundAfter, cam.SoundClips, cam.SoundOrder = cd, after, clips, order
+			cam.SoundControl = ""
+			return nil
+		}
 		switch r.FormValue("by") {
+		case "self":
+			hours, err := parseRuleHours(r)
+			if err != nil {
+				return err
+			}
+			labels := r.Form["self_labels"]
+			if slices.Equal(labels, []string{"person"}) {
+				labels = nil
+			}
+			// sound_follows and its zones stay, for switching back.
+			cam.SoundBy, cam.SoundLabels, cam.SoundHours = "camera", labels, hours
+			if err := play(); err != nil {
+				return err
+			}
 		case "nvr", "frigate":
 			f, err := parseRuleForm(r)
 			if err != nil {
 				return err
 			}
 			cam.SoundFollows, cam.SoundLabels, cam.SoundZones = f.FrigateCamera, f.Labels, f.Zones
-			cd, err := formSeconds(r.FormValue("cooldown"), "cooldown")
-			if err != nil {
+			cam.SoundHours = f.Hours
+			cam.SoundBy = ""
+			if err := play(); err != nil {
 				return err
 			}
-			cam.SoundCooldown = cd
-			cam.SoundHours = f.Hours
-			cam.SoundControl = ""
 		case "camera":
-			if cam.SoundFollows != "" {
+			if cam.SoundFollows != "" || cam.SoundBy != "" {
 				cam.SoundControl = "camera"
 			}
 			sirenOn = true
@@ -214,8 +279,11 @@ func (s *Server) serveSoundControl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	who := "the camera's own siren on its own detection"
-	if cam.FrigateSound() {
-		who = "the saved clip, on " + s.nvrName() + "'s detections"
+	if cam.FrigateSound() || cam.CameraSound() {
+		who = "reostream's clips, on " + s.nvrName() + "'s detections"
+		if cam.CameraSound() {
+			who = "reostream's clips, on the camera's own detections"
+		}
 		if rules := soundRules([]config.Camera{cam}); len(rules) == 1 {
 			who += " (" + describeSoundRule(rules[0]) + ")"
 		}
@@ -233,7 +301,7 @@ func (s *Server) serveSoundControl(w http.ResponseWriter, r *http.Request) {
 	} else if !sirenOn {
 		f.Message += "; the camera's own siren on detection is off"
 	}
-	if cam.FrigateSound() {
+	if (cam.FrigateSound() || cam.CameraSound()) && (len(cam.SoundClips) == 0 || slices.Contains(cam.SoundClips, config.SoundClip)) {
 		if _, err := os.Stat(s.clipPath(name)); err != nil {
 			f.Message += ". No clip is saved yet: upload one below."
 		}

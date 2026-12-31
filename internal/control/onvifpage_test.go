@@ -3,6 +3,7 @@ package control
 import (
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,40 @@ func TestPTZTabTellsABatteryCameraToReadPresets(t *testing.T) {
 	cam, _ := s.byName("argus")
 	if v := s.onvifViewFor(httptest.NewRequest("GET", "/", nil), cam); !v.Sleeps {
 		t.Fatalf("view %+v for a battery camera", v)
+	}
+}
+
+// #79: with [onvif] open and no [rtsp] login, Frigate still needs a user
+// and password in its block, or its ONVIF library fails with "bad argument
+// type: NoneType(None)". The tab shows the block with placeholders filled in.
+func TestPTZTabFillsInAFrigateLoginWhenONVIFIsOpen(t *testing.T) {
+	cfg := writeTestConfig(t, "cam1")
+	b, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, append(b, []byte("\n[onvif]\nallow_no_password = true\n")...), 0o600)
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: cfg})
+	cam, _ := s.byName("cam1")
+	if v := s.onvifViewFor(httptest.NewRequest("GET", "/", nil), cam); !v.On || !v.Open {
+		t.Fatalf("view %+v, want On and Open", v)
+	}
+	tpl, err := templateFS.ReadFile("templates/camera.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(tpl)
+	open := text[strings.Index(text, "{{if .ONVIF.Open}}"):]
+	open = open[:strings.Index(open, "{{else}}")]
+	if !strings.Contains(open, "user: frigate") || !strings.Contains(open, "password: frigate") {
+		t.Fatalf("the open-ONVIF block does not fill in a login:\n%s", open)
+	}
+}
+
+func TestPTZTabIsNotOpenWithAnRTSPLogin(t *testing.T) {
+	cfg := writeTestConfig(t, "cam1")
+	b, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, append(b, []byte("\n[rtsp]\nusername = \"frigate\"\npassword = \"pw\"\n[onvif]\nallow_no_password = true\n")...), 0o600)
+	s := newTestServer(t, Options{AllowNoPassword: true, ConfigPath: cfg})
+	cam, _ := s.byName("cam1")
+	if v := s.onvifViewFor(httptest.NewRequest("GET", "/", nil), cam); v.Open {
+		t.Fatalf("view %+v: with an [rtsp] login the block must ask for it", v)
 	}
 }

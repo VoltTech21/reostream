@@ -3,6 +3,17 @@
 Each version of the add-on is the reostream release of the same version. The full notes
 for every release are at <https://github.com/VoltTech21/reostream/releases>.
 
+## 0.2.23
+
+Home Assistant gets pan, tilt, zoom and preset controls for pan/tilt cameras, and each camera
+has a still image on the streaming port. A camera can be left out of the Home app. Sound on
+detection can play several clips, keep playing while something is there, or follow the
+camera's own detection, and there's an Intercom page, Modes, and schedule copy. Settings on a
+camera that allows one connection now work, and a config value can start with "$" by writing
+"$$".
+
+Notes: <https://github.com/VoltTech21/reostream/releases/tag/v0.2.23>
+
 ## 0.2.22
 
 Frigate can move PTZ cameras and autotrack through reostream over ONVIF, including battery

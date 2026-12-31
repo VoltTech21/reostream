@@ -28,6 +28,9 @@ type Camera struct {
 	RecordTalk bool
 	// Rotate is the camera's rotate setting; nil leaves it to the camera.
 	Rotate *int
+	// OneConnection is the camera's one_connection: the page borrows the
+	// connection its streams hold instead of dialing a second (#44).
+	OneConnection bool
 }
 
 // fleet reads the camera list from reostream's config.
@@ -68,6 +71,7 @@ func loadFleet(configPath string) ([]Camera, error) {
 			Username: c.Username, Password: c.Password,
 			Channel: c.Channel, UID: c.UID, Battery: c.Battery,
 			TalkGainDB: c.TalkGainDB, RecordTalk: c.RecordTalk, Rotate: c.Rotate,
+			OneConnection: c.OneConnection,
 		})
 	}
 	return out, nil

@@ -135,9 +135,9 @@ func (s *Server) claimed() bool {
 //
 // It reports whether the install counts as claimed.
 func (s *Server) adoptPassword(raw string) bool {
-	name, isRef := strings.CutPrefix(raw, "$")
+	name, isRef := config.EnvRef(raw)
 	if !isRef {
-		s.adoptResolvedPassword(raw)
+		s.adoptResolvedPassword(config.Literal(raw))
 		return true
 	}
 	v, set := os.LookupEnv(name)

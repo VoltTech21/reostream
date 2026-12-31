@@ -16,11 +16,15 @@
 </section>
 {{if .Cameras}}
 <section>
-<div class="sec-head"><h2>Live view</h2></div>
-<p class="hint">Tick a camera to send its main stream instead of its sub: sharper, but heavier. An H.265 main keeps the sub.</p>
+<div class="sec-head"><h2>Cameras</h2></div>
+<p class="hint">Untick a camera to leave it out of the Home app. Tick main stream to send it instead of the sub: sharper, but heavier. An H.265 main keeps the sub.</p>
 <form method="post" action="{{base}}/settings/homekit/cameras">
-{{range .Cameras}}{{if and .HasMain .HasSub}}<input type="hidden" name="cam" value="{{.Name}}">{{end}}
-<label class="every"><input type="checkbox" name="main" value="{{.Name}}"{{if .Main}} checked{{end}}{{if not (and .HasMain .HasSub)}} disabled{{end}}> {{.Name}}: main stream{{if not .HasMain}} <span class="hint">(no main stream set up)</span>{{else if not .HasSub}} <span class="hint">(main is its only stream)</span>{{end}}</label>
+<input type="hidden" name="shows" value="1">
+{{range .Cameras}}<input type="hidden" name="cam" value="{{.Name}}">
+<div class="events-row">
+<label class="every"><input type="checkbox" name="show" value="{{.Name}}"{{if not .Off}} checked{{end}}> {{.Name}}</label>
+<label class="every"><input type="checkbox" name="main" value="{{.Name}}"{{if .Main}} checked{{end}}{{if not (and .HasMain .HasSub)}} disabled{{end}}> main stream{{if not .HasMain}} <span class="hint">(no main stream set up)</span>{{else if not .HasSub}} <span class="hint">(main is its only stream)</span>{{end}}</label>
+</div>
 {{end}}<div class="buttonrow"><button type="submit">Save</button></div>
 </form>
 </section>

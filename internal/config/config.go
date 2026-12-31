@@ -104,6 +104,20 @@ type Camera struct {
 	SoundCooldown int `toml:"sound_cooldown"`
 	// SoundControl is as LightControl: "camera" pauses the rule.
 	SoundControl string `toml:"sound_control"`
+	// SoundBy "camera" plays on the camera's own detections instead of
+	// the recorder's: no NVR or broker needed. sound_follows and
+	// sound_zones are kept for switching back, and unused.
+	SoundBy string `toml:"sound_by"`
+	// SoundClips are the clips played, by quick reply name, SoundClip
+	// for the clip uploaded under Sound on detection. Empty is that
+	// clip alone.
+	SoundClips []string `toml:"sound_clips"`
+	// SoundOrder picks among several: "rotate" (the default) plays the
+	// next each time, "random" any one, "all" every one in turn.
+	SoundOrder string `toml:"sound_order"`
+	// SoundAfter keeps playing, clip after clip, while what was seen is
+	// still there and for this many seconds after it goes. 0 plays once.
+	SoundAfter int `toml:"sound_after"`
 
 	// AlsoMark names other cameras marked whenever this one detects
 	// something: each gets prefix/<camera>/marked ON with the webhooks
@@ -165,6 +179,10 @@ type Camera struct {
 	// HomeKit plays only H.264, so an H.265 main stream still falls back
 	// to the sub stream.
 	HomeKitMain bool `toml:"homekit_main"`
+
+	// HomeKitOff leaves the camera out of the Home app while the others
+	// stay (D#75). Off unless set, so every wired camera is in by default.
+	HomeKitOff bool `toml:"homekit_off"`
 
 	// OneConnection runs all of the camera's streams over a single
 	// connection to it, the way an NVR's are, for a camera whose firmware
@@ -445,6 +463,27 @@ var validStreamNames = map[string]bool{
 //
 // This resolves [control]'s password too, which is right for the one
 // process that both dials cameras and listens on the control port.
+// EnvRef reports whether a config value names an environment variable: "$NAME"
+// does, and "$$..." is the escape for a value that really starts with "$"
+// (#80), so it does not.
+func EnvRef(v string) (name string, isRef bool) {
+	if strings.HasPrefix(v, "$$") {
+		return "", false
+	}
+	if name, ok := strings.CutPrefix(v, "$"); ok {
+		return name, true
+	}
+	return "", false
+}
+
+// Literal is a value that is not an EnvRef, as meant: "$$x" is "$x".
+func Literal(v string) string {
+	if strings.HasPrefix(v, "$$") {
+		return v[1:]
+	}
+	return v
+}
+
 func Load(path string) (*Config, error) {
 	var cfg Config
 	meta, err := toml.DecodeFile(path, &cfg)
@@ -472,10 +511,11 @@ func Load(path string) (*Config, error) {
 			{"username", &cfg.Cameras[i].Username},
 			{"password", &cfg.Cameras[i].Password},
 		} {
-			if !strings.HasPrefix(*f.v, "$") {
+			name, isRef := EnvRef(*f.v)
+			if !isRef {
+				*f.v = Literal(*f.v)
 				continue
 			}
-			name := strings.TrimPrefix(*f.v, "$")
 			val, ok := os.LookupEnv(name)
 			if !ok {
 				return nil, fmt.Errorf("config: %s: camera %q: %s: environment variable %s is not set", path, cam.Name, f.key, name)
@@ -492,10 +532,11 @@ func Load(path string) (*Config, error) {
 			{"username", &cfg.RTSP.Username},
 			{"password", &cfg.RTSP.Password},
 		} {
-			if !strings.HasPrefix(*f.v, "$") {
+			name, isRef := EnvRef(*f.v)
+			if !isRef {
+				*f.v = Literal(*f.v)
 				continue
 			}
-			name := strings.TrimPrefix(*f.v, "$")
 			val, ok := os.LookupEnv(name)
 			if !ok {
 				return nil, fmt.Errorf("config: %s: rtsp: %s: environment variable %s is not set", path, f.key, name)
@@ -512,10 +553,11 @@ func Load(path string) (*Config, error) {
 			{"mqtt_user", &cfg.Events.MQTTUser},
 			{"mqtt_password", &cfg.Events.MQTTPassword},
 		} {
-			if !strings.HasPrefix(*f.v, "$") {
+			name, isRef := EnvRef(*f.v)
+			if !isRef {
+				*f.v = Literal(*f.v)
 				continue
 			}
-			name := strings.TrimPrefix(*f.v, "$")
 			val, ok := os.LookupEnv(name)
 			if !ok {
 				return nil, fmt.Errorf("config: %s: events: %s: environment variable %s is not set", path, f.key, name)
@@ -524,13 +566,16 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	if cfg.Control != nil && strings.HasPrefix(cfg.Control.Password, "$") {
-		name := strings.TrimPrefix(cfg.Control.Password, "$")
-		val, ok := os.LookupEnv(name)
-		if !ok {
-			return nil, fmt.Errorf("config: %s: control: environment variable %s is not set", path, name)
+	if cfg.Control != nil {
+		if name, isRef := EnvRef(cfg.Control.Password); isRef {
+			val, ok := os.LookupEnv(name)
+			if !ok {
+				return nil, fmt.Errorf("config: %s: control: environment variable %s is not set", path, name)
+			}
+			cfg.Control.Password = val
+		} else {
+			cfg.Control.Password = Literal(cfg.Control.Password)
 		}
-		cfg.Control.Password = val
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -791,12 +836,64 @@ func (cam Camera) MarksByNVR(ev *EventsConfig) bool {
 	return ev != nil && ev.MQTT != ""
 }
 
+// SoundClip names the clip uploaded under Sound on detection in
+// sound_clips. A quick reply's name cannot hold the parentheses.
+const SoundClip = "(clip)"
+
 // FrigateSound reports whether reostream plays cam's clip from Frigate.
 func (cam Camera) FrigateSound() bool {
-	return cam.SoundFollows != "" && cam.SoundControl != "camera"
+	return cam.SoundFollows != "" && cam.SoundControl != "camera" && cam.SoundBy != "camera"
+}
+
+// CameraSound reports whether reostream plays cam's clip on the camera's
+// own detections.
+func (cam Camera) CameraSound() bool {
+	return cam.SoundBy == "camera" && cam.SoundControl != "camera"
+}
+
+func (cam Camera) validateSoundPlay() error {
+	switch cam.SoundOrder {
+	case "", "rotate", "random", "all":
+	default:
+		return fmt.Errorf("camera %q: sound_order is %q; use \"rotate\", \"random\" or \"all\"", cam.Name, cam.SoundOrder)
+	}
+	if cam.SoundAfter < 0 || cam.SoundAfter > 600 {
+		return fmt.Errorf("camera %q: sound_after is %d; use 0 to 600 seconds", cam.Name, cam.SoundAfter)
+	}
+	for _, c := range cam.SoundClips {
+		if strings.TrimSpace(c) == "" {
+			return fmt.Errorf("camera %q: sound_clips holds an empty name", cam.Name)
+		}
+	}
+	return nil
 }
 
 func (cam Camera) validateSound(ev *EventsConfig) error {
+	if err := cam.validateSoundPlay(); err != nil {
+		return err
+	}
+	switch cam.SoundBy {
+	case "", "nvr":
+	case "camera":
+		if cam.Sleeps() {
+			return fmt.Errorf("camera %q: sound_by = \"camera\" is for a wired camera", cam.Name)
+		}
+		if cam.SoundCooldown < 0 || cam.SoundCooldown > 86400 {
+			return fmt.Errorf("camera %q: sound_cooldown is %d; use 0 to 86400 seconds", cam.Name, cam.SoundCooldown)
+		}
+		if LightHoursDark(cam.SoundHours) {
+			if cam.Channel != 0 {
+				return fmt.Errorf("camera %q: sound_hours = \"dark\" needs the camera itself, not a recorder channel", cam.Name)
+			}
+		} else if cam.SoundHours != "" {
+			if _, _, err := ParseHours(cam.SoundHours); err != nil {
+				return fmt.Errorf("camera %q: sound_hours: %v", cam.Name, err)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("camera %q: sound_by is %q; use \"nvr\" or \"camera\"", cam.Name, cam.SoundBy)
+	}
 	switch cam.SoundControl {
 	case "", "camera":
 	case "frigate", "nvr":

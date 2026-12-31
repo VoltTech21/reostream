@@ -127,12 +127,21 @@ func (s *Server) dialCamera(ctx context.Context, cam Camera) (*baichuan.Conn, er
 	if s.opts.Dial != nil {
 		return s.opts.Dial(ctx, cam)
 	}
-	return baichuan.Dial(ctx, cam.Address, baichuan.Options{
+	opts := baichuan.Options{
 		Username: cam.Username,
 		Password: cam.Password,
 		UID:      cam.UID,
 		Channel:  cam.Channel,
-	})
+	}
+	if cam.OneConnection && s.opts.Borrow != nil {
+		lent, err := s.opts.Borrow(ctx, cam.Address, baichuan.Options{
+			Username: cam.Username, Password: cam.Password, OneConnection: true,
+		})
+		if err != baichuan.ErrNothingToBorrow {
+			return lent, err
+		}
+	}
+	return baichuan.Dial(ctx, cam.Address, opts)
 }
 
 // probeCamera dials cam once and asks it for every config message

@@ -214,7 +214,7 @@ streams = ["main", "sub"]
 rtsp = ["main", "sub"]
 ```
 
-- A camera's `address`, `username` or `password`, the control `password`, the `[rtsp]` `username` or `password`, or the `[events]` `mqtt_user` or `mqtt_password`, starting with `$` is read from that environment variable. A variable that is not set stops startup with an error.
+- A camera's `address`, `username` or `password`, the control `password`, the `[rtsp]` `username` or `password`, or the `[events]` `mqtt_user` or `mqtt_password`, starting with `$` is read from that environment variable. A variable that is not set stops startup with an error. For a value that really starts with `$`, write it twice: `password = "$$abc"` is the password `$abc`. The page's camera form reads the same way.
 - Unknown keys are an error at startup, so a typo fails at boot instead of serving 404s.
 - Saving from the page validates first and reloads only the cameras that changed.
 
@@ -356,7 +356,11 @@ camera's zoom lens isn't served over a shared connection yet.
 
 ## Control page
 
-The control port (8562) always has a password. The streaming ports (8560 and 8561) are
+The control port (8562) has a password unless you turn it off: remove `password` under
+`[control]` and set `allow_no_password = true`, which only makes sense on a network you
+trust, since anyone who reaches the page can see and change the camera logins. The
+first-run page always asks for one, so this is done in config.toml. Setting a password on
+the page later turns `allow_no_password` back off. The streaming ports (8560 and 8561) are
 open unless you give them a login (see [A login for the streams](#a-login-for-the-streams)),
 so you can also firewall them separately.
 
@@ -385,6 +389,29 @@ It never turns anything off, and it leaves ONVIF, RTMP and everything else as th
 you would rather it left the camera alone, untick the box on the add form; a setting that
 needs the web page then says so, with a button to turn it on, and you can change any of
 them under the camera's Settings > Network services.
+
+### Intercom
+
+**Intercom** in the menu talks on every ticked camera at once. Press Talk, then hold Push to
+talk: each camera opens its own talk session, as Talk on its page does, and plays what you
+say. Nothing comes back from the cameras. A camera that cannot be reached is named and the
+rest carry on.
+
+### Modes
+
+**Modes** in the menu are named sets of switches applied in one go: push notifications,
+siren on detection, recording to the SD card, email, FTP and reostream's own sound on
+detection, each turned on, off or left as it is, on every camera or the ones you tick.
+Home with the sirens and push off, Away with everything on, Night with only the outdoor
+sirens. Apply one on the page, from Home Assistant's **Mode** select on the reostream
+device, or by publishing its name to `<prefix>/mode/set`; the mode now on is published,
+retained, on `<prefix>/mode`. Modes are kept in `modes.json` beside the config.
+
+### Copying a schedule
+
+Each schedule (recording, push, siren, tracking) has **Copy to other cameras**. It copies
+every table of that schedule as saved on this camera. A table the other camera does not
+have, or has with a different number of slots, is skipped and the copy says so.
 
 ### Behind a reverse proxy
 
@@ -478,6 +505,15 @@ digits saves escaping it in URLs.
 it. The control page's live view is not affected: it plays through the page itself, behind
 the control password. If you set `-stream-base` to point live view at port 8560 instead,
 the browser will ask for the login there.
+
+With the login set, port 8560 also serves a still from each camera:
+`http://frigate:password@host:8560/driveway.jpg` (main) or `driveway_sub.jpg` (sub), the
+camera's own JPEG, as the page's snapshot is. That is the **Still image URL** for Home
+Assistant's Generic Camera, with **Basic** authentication and the same username and
+password as its stream. A still asks the camera for a new picture, which wakes a battery
+camera, so it is only there with a login; without one the address answers 404. A still is
+reused for 5 seconds (60 seconds on a battery camera) before the camera is asked again, so
+several dashboards open at once cost the camera one picture.
 
 ### Holding the last picture
 
@@ -633,6 +669,13 @@ MQTT discovery, on the broker Home Assistant uses:
 - a wired camera behind an NVR or Home Hub: the same as one on its own, heard on the
   recorder's one alert connection;
 - a battery camera behind a Home Hub: Motion, only when it has a `motion_topic`.
+- a pan/tilt camera, once reostream has read what it supports: PTZ left, right, up and down
+  buttons, PTZ zoom in and out when it zooms, PTZ stop, and a PTZ preset select listing its
+  saved presets. A button moves the camera one short step and stops by itself; the stop
+  button ends a move to a preset. A preset saved in the Reolink app shows in the select
+  within 15 minutes. A battery pan/tilt camera is never woken to read them: it gets the
+  presets known from when it was last awake, and a button press wakes it, as the Live tab's
+  pad does.
 
 The configs are retained under `homeassistant/`, and every entity is available while
 reostream's MQTT connection is up (`<prefix>/status`, online or offline, with a last will).
@@ -733,7 +776,7 @@ gone, even if the camera calls its lit picture day.
 A time window such as `"17:00-07:00"` is on reostream's own clock. In Docker that is UTC
 unless the container has `TZ` set, for example `-e TZ=America/Chicago`.
 
-### A sound played on your NVR's detections (`sound_follows`)
+### Your own sound on detection (`sound_follows`, `sound_by`)
 
 A camera with a speaker can play a clip of your own when Frigate sees someone, instead of
 its siren on its own detection. reostream plays the clip over two-way talk, so it is not held
@@ -757,8 +800,27 @@ sound_hours = "dark"            # or "17:00-07:00"; leave out for any time
 
 It plays once for each person Frigate tracks, not again while they stay, and no sooner than
 the cooldown after the last play. It is not played over someone talking through the
-camera. The clip is kept beside the config, in `sounds/<camera>.pcm`. Choosing Camera again
+camera. The clip is kept beside the config, in `sounds/<camera>.pcm`. Choosing Siren again
 hands it back to the camera's siren and keeps the lines with `sound_control = "camera"`.
+
+**Several clips.** Every clip under **Saved clips** (the quick replies) can be played too.
+Tick the ones to play under Sound on detection, and pick what happens with several: the
+next one each time, one at random, or all of them one after another.
+
+**Playing on.** A clip always plays to its end, whatever the detection does. **Keep playing**
+plays on, clip after clip, while what was seen is still there and for that many seconds after
+it leaves, up to 10 minutes in all.
+
+**The camera's own detection.** Choose **camera clips** and the camera's own person,
+vehicle, animal or package detection plays them, with no NVR or MQTT broker needed. There
+are no zones that way; hours, the cooldown and the clip choices all apply.
+
+```toml
+sound_by = "camera"                    # leave out to follow the NVR
+sound_clips = ["(clip)", "Go away"]    # "(clip)" is the one under Clip; leave out for it alone
+sound_order = "random"                 # "rotate" (the default), "random" or "all"
+sound_after = 30                       # keep playing until 30 s after they leave; 0 plays once
+```
 
 ### Quick replies and the doorbell's auto reply
 
@@ -828,6 +890,11 @@ start unless you set `allow_no_password = true` under it, since anyone who can r
 port can move the cameras and change their presets. It also needs the control page
 running. In Docker, publish the port too (`-p 8563:8563`).
 
+With `allow_no_password = true` and no `[rtsp]` login, reostream takes any login, but
+Frigate still needs a `user` and `password` in its `onvif` block. Without them Frigate's
+ONVIF library fails before it asks reostream anything, with `bad argument type:
+NoneType(None)`. Any values work, for example `user: frigate` and `password: frigate`.
+
 Then, for each PTZ camera in Frigate's config:
 
 ```yaml
@@ -884,7 +951,7 @@ Each camera has:
   video is passed through as the camera sends it: the Home app asks for a size and
   bitrate, and the sub stream goes as it is, which is what a phone screen needs and stays
   smooth when you watch from away through a home hub. For a sharper picture, tick the
-  camera under **Live view** on Settings > Integrations > HomeKit (`homekit_main = true` in its
+  camera's **main stream** box under **Cameras** on Settings > Integrations > HomeKit (`homekit_main = true` in its
   `[[camera]]` block) and it sends its main stream instead, at several times the bitrate;
   an H.265 main stream still falls back to the sub stream. The sound is turned into Opus,
   which HomeKit needs, inside reostream.
@@ -924,6 +991,9 @@ Limits:
   and add it again (Settings > Integrations > HomeKit shows the code).
 - **No recording** to iCloud (HomeKit Secure Video).
 - **Battery cameras are left out,** so the Home app never wakes them.
+- **A camera you leave out:** untick it under **Cameras** on Settings > Integrations > HomeKit,
+  or set `homekit_off = true` in its `[[camera]]` block. The others stay paired; the Home
+  app drops that camera's tile, and ticking it again brings it back.
 - **Battery cameras behind a Home Hub** have video and pictures, but no motion sensor
   unless they have a `motion_topic`: reostream does not hold the hub open for them.
 

@@ -80,12 +80,13 @@ func streamLogin(cfg *config.Config) (userinfo, user, pass string) {
 
 // fromEnv resolves a "$NAME" config value from the environment.
 func fromEnv(v string) string {
-	if name, ok := strings.CutPrefix(v, "$"); ok {
+	if name, ok := config.EnvRef(v); ok {
 		if val, set := os.LookupEnv(name); set {
 			return val
 		}
+		return v
 	}
-	return v
+	return config.Literal(v)
 }
 
 // portOf takes the port from a listen address, which is normally written

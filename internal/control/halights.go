@@ -45,6 +45,9 @@ func (s *Server) controlKinds(ctx context.Context, cam Camera) []string {
 	if sup.HasSiren() {
 		out = append(out, "siren", "siren_on_detection")
 	}
+	if in, ok := s.haPtz(ctx, cam, sup); ok {
+		out = append(out, ptzKinds(in)...)
+	}
 	return out
 }
 
@@ -63,7 +66,21 @@ func (s *Server) learnControls(ctx context.Context, mq *mqtt.Client, prefix, ver
 			if err != nil {
 				continue
 			}
-			for _, kind := range s.controlKinds(ctx, cam) {
+			kinds := s.controlKinds(ctx, cam)
+			// The preset select's options first, so learn has them.
+			ptzInfos.mu.Lock()
+			in := ptzInfos.m[cam.Name]
+			ptzInfos.mu.Unlock()
+			if len(in.presets) == 0 && cam.Sleeps() {
+				f, _ := s.ptzFactsFor(cam.Name)
+				in.presets = f.Presets
+			}
+			if m, ok := s.relay.learnPresets(prefix, version, cam.Name, presetNames(in.presets)); ok {
+				if err := mq.Publish(m.Topic, m.Payload, 0, true); err != nil {
+					log.Printf("control: home assistant: %v", err)
+				}
+			}
+			for _, kind := range kinds {
 				if m, ok := s.relay.learn(prefix, version, cam.Name, kind); ok {
 					if err := mq.Publish(m.Topic, m.Payload, 0, true); err != nil {
 						log.Printf("control: home assistant: %v", err)
@@ -152,6 +169,9 @@ func (s *Server) handleCommand(ctx context.Context, mq *mqtt.Client, prefix, cam
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
+	if s.handlePtzCommand(ctx, mq, prefix, cam, kind, payload) {
+		return
+	}
 	switch kind {
 	case "light":
 		if payload != "ON" && payload != "OFF" {

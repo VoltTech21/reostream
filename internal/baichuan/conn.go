@@ -94,6 +94,12 @@ type Conn struct {
 	readErr error
 
 	idle *idleTimeoutConn
+
+	// parent is set on a connection a Shared lent out (see Shared.lend): it
+	// writes on parent's socket and counter, reads what the Shared's demux
+	// passes it, and closing it leaves parent and its streams running.
+	parent *Conn
+	lender *Shared
 }
 
 // idleTimeoutConn resets the underlying connection's read deadline on every
@@ -132,6 +138,10 @@ func (c *idleTimeoutConn) Read(b []byte) (int, error) {
 // dropped the session, and waiting out DefaultIdleTimeout cost about 17 s of
 // footage for a 5 s link blip (a link-drop test, 10-30).
 func (c *Conn) SetIdleTimeout(d time.Duration) {
+	if c.parent != nil {
+		// The socket's timeout belongs to the streams on it.
+		return
+	}
 	if d <= 0 || time.Duration(c.idle.timeout.Load()) == d {
 		return
 	}
@@ -236,6 +246,9 @@ func newConn(ctx context.Context, nc net.Conn, opts Options) (*Conn, error) {
 
 // nextCounter returns the per-request counter carried in the encryption offset.
 func (c *Conn) nextCounter() byte {
+	if c.parent != nil {
+		return c.parent.nextCounter()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.counter++
@@ -441,6 +454,9 @@ func (c *Conn) Err() error {
 
 // StartVideo requests a stream: StreamMain, StreamSub or StreamExtern.
 func (c *Conn) StartVideo(stream string) error {
+	if c.parent != nil {
+		return errLentNoVideo
+	}
 	c.handle++
 	c.stream = stream
 	body, err := previewXML(c.opts.Channel, c.handle, stream)
@@ -479,6 +495,9 @@ func (c *Conn) StartVideoOn(channel, handle int, stream string) error {
 // third byte of its encryption offset, which the camera or recorder echoes
 // on every media message of that request and of no other.
 func (c *Conn) startVideoOn(channel, handle int, stream string) (counter byte, err error) {
+	if c.parent != nil {
+		return 0, errLentNoVideo
+	}
 	body, err := previewXML(channel, handle, stream)
 	if err != nil {
 		return 0, err
@@ -502,6 +521,9 @@ func (c *Conn) startVideoOn(channel, handle int, stream string) (counter byte, e
 // and every other stream on it running. A recorder's shared connection
 // (see Shared) uses it when the last reader of a stream goes away.
 func (c *Conn) StopVideoOn(channel, handle int, stream string) error {
+	if c.parent != nil {
+		return errLentNoVideo
+	}
 	c.mu.Lock()
 	for i, a := range c.also {
 		if a == (alsoStream{channel, handle, stream}) {
@@ -775,11 +797,21 @@ func (c *Conn) Ping() error {
 	return c.w.Write(h, nil)
 }
 
-// Close stops the stream and releases the camera's session.
+// errLentNoVideo refuses video on a lent connection: its handles are not
+// the Shared's, so a stop for one of them could end a stream the Shared is
+// carrying, and the Shared's demux would not pass the video on anyway.
+var errLentNoVideo = errors.New("baichuan: a lent connection carries requests, not video")
+
+// Close stops the stream and releases the camera's session. On a lent
+// connection it only hands the connection back.
 func (c *Conn) Close() error {
 	var err error
 	c.closeOnce.Do(func() {
 		close(c.done)
+		if c.lender != nil {
+			c.lender.giveBack(c)
+			return
+		}
 		if c.stream != "" {
 			_ = c.nc.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			_ = c.stopVideo(c.opts.Channel, c.handle, c.stream)

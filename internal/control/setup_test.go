@@ -136,3 +136,13 @@ func TestMergedFrigateConfigCarriesTheLogin(t *testing.T) {
 		t.Fatalf("merged config has no login:\n%s", out)
 	}
 }
+
+// #80: the recorder snippets show a "$$" escaped login as the literal it is.
+func TestFromEnvReadsTheDollarEscape(t *testing.T) {
+	t.Setenv("RS_TEST_PASS", "from-env")
+	for in, want := range map[string]string{"$RS_TEST_PASS": "from-env", "$$abc": "$abc", "plain": "plain", "$RS_TEST_UNSET_X": "$RS_TEST_UNSET_X"} {
+		if got := fromEnv(in); got != want {
+			t.Errorf("fromEnv(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
